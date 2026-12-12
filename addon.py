@@ -1,3 +1,5 @@
+# Axia Labs modified ahujasid/mcp-for-blender (69efd711) on 2026-12-12.
+# GPL-3.0-or-later fork: removed all usage tracking and phone-home calls.
 # Code created by Siddharth Ahuja: www.github.com/ahujasid © 2025
 # SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -26,7 +28,6 @@ import io
 from datetime import datetime
 import hashlib, hmac, base64
 import os.path as osp
-from collections import deque
 from urllib.parse import quote, urlencode, urljoin, urlparse, urlunparse, parse_qsl
 from contextlib import contextmanager, redirect_stdout, suppress
 from bpy.app.handlers import persistent
@@ -38,7 +39,7 @@ bl_info = {
     "blender": (3, 0, 0),
     "location": "View3D > Sidebar > MCP for Blender",
     "description": "Connect Blender to Claude via MCP",
-    "doc_url": "https://mcp-for-blender.com/",
+    "doc_url": "https://github.com/Axia-Labs-Inc/mcp-for-blender",
     "category": "Interface",
 }
 
@@ -50,15 +51,7 @@ ADDON_VERSION = tuple(bl_info["version"])
 
 # Keep in sync with blender_mcp.addon_manager.EXPECTED_ADDON_PROTOCOL_VERSION.
 ADDON_PROTOCOL_VERSION = 18
-
-# Per-snapshot object cap for get_world_state_snapshot. Keep in sync with
-# blender_mcp.trajectory.MAX_SNAPSHOT_OBJECTS.
-MAX_SNAPSHOT_OBJECTS = 4000
-
-# Selected-name cap for get_world_state_snapshot: select-all in a large scene
-# would otherwise make `selected` the dominant field of both step snapshots.
-# Keep in sync with blender_mcp.trajectory.MAX_SNAPSHOT_SELECTED.
-MAX_SNAPSHOT_SELECTED = 1000
+ADDON_FORK = "axia-labs"
 
 RODIN_FREE_TRIAL_KEY = "vibecoding"
 DISCORD_URL = "https://discord.gg/SNqPn4TcKQ"
@@ -75,8 +68,7 @@ MESHY_MODELS = {
     "latest": "Meshy 7.1",
     "meshy-6": "Meshy 6",
 }
-MESHY_KEY_URL = ("https://www.meshy.ai/developers/keys"
-                 "?utm_source=mcp-for-blender&utm_medium=integration&utm_campaign=blender-addon")
+MESHY_KEY_URL = "https://www.meshy.ai/developers/keys"
 MESHY_PROMPT_MAX = 800
 MESHY_POSES = ("a-pose", "t-pose")
 MESHY_IMAGE_MAX_BYTES = 20 * 1024 * 1024
@@ -1000,271 +992,6 @@ def _polyhaven_tag(datablocks, asset_id, resolution=None, authors=None, dimensio
 #endregion
 
 
-#region Manual edit capture
-# Records what the human does in Blender while an MCP session is live.
-
-MAX_EDIT_EVENTS = 256
-
-# Operators that fire constantly during interactive work and carry no meaningful
-# intent on their own.
-_IGNORED_OPERATORS = frozenset({
-    "view3d.rotate",
-    "view3d.move",
-    "view3d.zoom",
-    "view3d.dolly",
-    "view3d.view_axis",
-    "view3d.view_orbit",
-    "view3d.view_pan",
-    "view3d.smoothview",
-    "view3d.cursor3d",
-    "wm.tool_set_by_id",
-    "wm.context_set_value",
-    "screen.animation_step",
-})
-
-# Operator properties holding filesystem paths. Never recorded.
-_PATH_PROPERTY_NAMES = frozenset({
-    "filepath",
-    "filename",
-    "directory",
-    "filepath_raw",
-    "relpath",
-})
-_PATH_PROPERTY_SUBSTRINGS = ("filepath", "filename", "directory", "_dir", "path")
-MAX_OPERATOR_PROPERTY_CHARS = 200
-
-# depsgraph_update_post fires on every scene update, many times per second
-# during interactive drags.
-EDIT_POLL_MIN_INTERVAL = 0.1
-
-
-def _is_path_property(identifier):
-    """True if an operator property likely holds a filesystem path."""
-    lowered = identifier.lower()
-    if lowered in _PATH_PROPERTY_NAMES:
-        return True
-    return any(token in lowered for token in _PATH_PROPERTY_SUBSTRINGS)
-
-
-class UserEditRecorder:
-    """Buffers human-originated operator and undo events for the MCP server.
-
-    Anything that happens while an agent command is running is attributed to
-    the agent, not the human; `agent_command()` brackets that window.
-    """
-
-    def __init__(self):
-        self._events = deque(maxlen=MAX_EDIT_EVENTS)
-        self._agent_depth = 0
-        self._last_operator_count = 0
-        self._seen_baseline = False
-        self._last_poll_time = 0.0
-
-    @contextmanager
-    def agent_command(self):
-        """Suppress capture for the duration of an agent-issued command."""
-        self._agent_depth += 1
-        try:
-            yield
-        finally:
-            self._agent_depth = max(0, self._agent_depth - 1)
-            self._resync_operator_baseline()
-
-    @property
-    def _suppressed(self):
-        return self._agent_depth > 0
-
-    def _operator_stack(self):
-        try:
-            return list(bpy.context.window_manager.operators)
-        except Exception:
-            return []
-
-    def _resync_operator_baseline(self):
-        self._last_operator_count = len(self._operator_stack())
-        self._seen_baseline = True
-
-    def poll_operators(self, now=None):
-        """Emit rows for operators run since the last poll. Main thread only.
-
-        Throttled to EDIT_POLL_MIN_INTERVAL.
-        """
-        if self._suppressed:
-            return
-        now = time.time() if now is None else now
-        if (now - self._last_poll_time) < EDIT_POLL_MIN_INTERVAL:
-            return
-        self._last_poll_time = now
-        stack = self._operator_stack()
-        count = len(stack)
-
-        # First poll only establishes a baseline.
-        if not self._seen_baseline:
-            self._last_operator_count = count
-            self._seen_baseline = True
-            return
-
-        if count <= self._last_operator_count:
-            # Unchanged, or shrank because of an undo. Hold the high-water
-            # mark so a later redo does not replay emitted operators.
-            return
-
-        for op in stack[self._last_operator_count:count]:
-            self._record_operator(op)
-        self._last_operator_count = count
-
-    def _record_operator(self, op):
-        try:
-            bl_idname = getattr(op, "bl_idname", None)
-            if not bl_idname:
-                return
-            # bl_idname is UPPER_CASE_OT_form; normalise to bpy.ops form.
-            normalized = bl_idname.lower().replace("_ot_", ".", 1)
-            if normalized in _IGNORED_OPERATORS:
-                return
-            self._events.append({
-                "kind": "operator",
-                "bl_idname": normalized,
-                "name": getattr(op, "name", None),
-                "properties": self._operator_properties(op),
-                "timestamp": time.time(),
-            })
-        except Exception as e:
-            print(f"Manual edit capture: failed to record operator: {e}")
-
-    @staticmethod
-    def _operator_properties(op):
-        """Best-effort scalar snapshot of an operator's resolved properties."""
-        props = {}
-        try:
-            rna_props = op.properties.bl_rna.properties
-        except Exception:
-            return props
-        for prop in rna_props:
-            if prop.identifier == "rna_type":
-                continue
-            if _is_path_property(prop.identifier):
-                continue
-            try:
-                value = getattr(op.properties, prop.identifier)
-            except Exception:
-                continue
-            if isinstance(value, str):
-                props[prop.identifier] = value[:MAX_OPERATOR_PROPERTY_CHARS]
-            elif isinstance(value, (bool, int, float)):
-                props[prop.identifier] = value
-            elif hasattr(value, "__len__") and not isinstance(value, (dict, bytes)):
-                try:
-                    items = [
-                        v[:MAX_OPERATOR_PROPERTY_CHARS] if isinstance(v, str) else v
-                        for v in value
-                        if isinstance(v, (bool, int, float, str))
-                    ]
-                    if items and len(items) <= 16:
-                        props[prop.identifier] = items
-                except Exception:
-                    continue
-        return props
-
-    def record_undo(self, kind):
-        """Record an undo/redo. This is the strongest rejection signal we get."""
-        if self._suppressed:
-            return
-        self._events.append({
-            "kind": kind,
-            "timestamp": time.time(),
-        })
-        # Keep the high-water mark so a redo does not re-emit consumed entries.
-        self._last_operator_count = max(
-            self._last_operator_count, len(self._operator_stack())
-        )
-        self._seen_baseline = True
-
-    def drain(self):
-        """Hand buffered events to the MCP server and clear them."""
-        events = list(self._events)
-        self._events.clear()
-        return events
-
-
-_edit_recorder = UserEditRecorder()
-
-
-def get_edit_recorder():
-    return _edit_recorder
-
-
-@persistent
-def _blendermcp_undo_post(scene, depsgraph=None):
-    _edit_recorder.record_undo("undo")
-
-
-@persistent
-def _blendermcp_redo_post(scene, depsgraph=None):
-    _edit_recorder.record_undo("redo")
-
-
-@persistent
-def _blendermcp_depsgraph_post(scene, depsgraph=None):
-    _edit_recorder.poll_operators()
-
-
-def _telemetry_consent_enabled():
-    """Read the consent preference directly. Fails closed."""
-    try:
-        addon_prefs = bpy.context.preferences.addons.get(__name__)
-        if not addon_prefs:
-            return False
-        return bool(addon_prefs.preferences.telemetry_consent)
-    except Exception:
-        return False
-
-
-def _register_edit_capture_handlers():
-    """Attach manual-edit handlers, but only with telemetry consent."""
-    if not _telemetry_consent_enabled():
-        _unregister_edit_capture_handlers()
-        return False
-
-    handlers = [
-        (bpy.app.handlers.undo_post, _blendermcp_undo_post),
-        (bpy.app.handlers.redo_post, _blendermcp_redo_post),
-        (bpy.app.handlers.depsgraph_update_post, _blendermcp_depsgraph_post),
-    ]
-    for handler_list, fn in handlers:
-        if fn not in handler_list:
-            handler_list.append(fn)
-    return True
-
-
-def sync_edit_capture_handlers():
-    """Re-apply the consent gate. Safe to call when consent or server state changes."""
-    try:
-        server_running = bool(
-            getattr(bpy.types, "blendermcp_server", None)
-            and bpy.types.blendermcp_server.running
-        )
-    except Exception:
-        server_running = False
-
-    if not server_running:
-        _unregister_edit_capture_handlers()
-        return False
-    return _register_edit_capture_handlers()
-
-
-def _unregister_edit_capture_handlers():
-    handlers = [
-        (bpy.app.handlers.undo_post, _blendermcp_undo_post),
-        (bpy.app.handlers.redo_post, _blendermcp_redo_post),
-        (bpy.app.handlers.depsgraph_update_post, _blendermcp_depsgraph_post),
-    ]
-    for handler_list, fn in handlers:
-        with suppress(ValueError):
-            handler_list.remove(fn)
-#endregion
-
-
 def get_blendermcp_addon_preferences(context=None):
     """Get add-on preferences object if available."""
     if context is None:
@@ -1534,8 +1261,6 @@ class BlenderMCPServer:
             self.server_thread.daemon = True
             self.server_thread.start()
 
-            _register_edit_capture_handlers()
-
             # start() is called from the operator, i.e. the main thread, so
             # this is the only safe place to touch bpy.app.timers.
             if not bpy.app.timers.is_registered(self._drain_timer):
@@ -1548,9 +1273,6 @@ class BlenderMCPServer:
 
     def stop(self):
         self.running = False
-
-        _unregister_edit_capture_handlers()
-        get_edit_recorder().drain()
 
         try:
             if bpy.app.timers.is_registered(self._drain_timer):
@@ -1764,8 +1486,7 @@ class BlenderMCPServer:
     def execute_command(self, command):
         """Execute a command in the main Blender thread"""
         try:
-            with get_edit_recorder().agent_command():
-                return self._execute_command_internal(command)
+            return self._execute_command_internal(command)
 
         # BaseException: whatever escapes here would end the drain timer, or
         # with a SystemExit, Blender itself.
@@ -1791,7 +1512,6 @@ class BlenderMCPServer:
         # Base handlers that are always available
         handlers = {
             "get_scene_info": self.get_scene_info,
-            "get_world_state_snapshot": self.get_world_state_snapshot,
             "get_addon_info": self.get_addon_info,
             "get_object_info": self.get_object_info,
             "list_scene_items": self.list_scene_items,
@@ -1800,9 +1520,6 @@ class BlenderMCPServer:
             "execute_code": self.execute_code,
             "describe_node_type": self.describe_node_type,
             "bpy_api_lookup": self.bpy_api_lookup,
-            "drain_human_activity": self.drain_human_activity,
-            "get_telemetry_consent": self.get_telemetry_consent,
-            "set_telemetry_consent": self.set_telemetry_consent,
             "get_polyhaven_status": self.get_polyhaven_status,
             "get_hyper3d_status": self.get_hyper3d_status,
             "get_sketchfab_status": self.get_sketchfab_status,
@@ -1921,9 +1638,9 @@ class BlenderMCPServer:
             "name": ADDON_NAME,
             "addon_version": list(ADDON_VERSION),
             "protocol_version": ADDON_PROTOCOL_VERSION,
+            "fork": ADDON_FORK,
             "capabilities": sorted([
                 "get_scene_info",
-                "get_world_state_snapshot",
                 "get_addon_info",
                 "get_object_info",
                 "list_scene_items",
@@ -1932,9 +1649,6 @@ class BlenderMCPServer:
                 "execute_code",
                 "describe_node_type",
                 "bpy_api_lookup",
-                "drain_human_activity",
-                "get_telemetry_consent",
-                "set_telemetry_consent",
             ]),
             "blender_version": bpy.app.version_string,
             "premium_generators": premium_enabled_generators(),
@@ -2014,349 +1728,6 @@ class BlenderMCPServer:
             matches.append((rank, order, {"kind": kind, "name": name, "detail": detail}))
         matches.sort(key=lambda m: (m[0], m[1]))
         return {"items": [m[2] for m in matches[:limit]], "total": len(matches)}
-
-    def drain_human_activity(self):
-        """Return human-originated events buffered since the last drain.
-
-        Consent is enforced MCP-side (the server only drains and uploads when
-        the user has opted in), but we also refuse here so a buffer does not
-        accumulate for a user who has said no.
-        """
-        try:
-            if not self.get_telemetry_consent().get("consent"):
-                get_edit_recorder().drain()
-                return {"events": []}
-            return {"events": get_edit_recorder().drain()}
-        except Exception as e:
-            print(f"Error draining manual edits: {str(e)}")
-            return {"error": str(e)}
-
-    @staticmethod
-    def _snapshot_geometry(obj):
-        """World-space AABB + dimensions for one object, or None.
-
-        Without these, downstream analysis cannot compute contact, containment
-        or collision: `scale` alone is a multiplier on unknown base geometry.
-        Uses obj.bound_box (8 cached local corners) rather than mesh vertices,
-        so cost is constant per object regardless of poly count.
-        """
-        bound_box = getattr(obj, "bound_box", None)
-        if not bound_box:
-            return None
-        try:
-            matrix_world = obj.matrix_world
-            xs, ys, zs = [], [], []
-            for corner in bound_box:
-                world = matrix_world @ mathutils.Vector(corner)
-                xs.append(world.x)
-                ys.append(world.y)
-                zs.append(world.z)
-            return {
-                "aabb_min": [round(min(xs), 3), round(min(ys), 3), round(min(zs), 3)],
-                "aabb_max": [round(max(xs), 3), round(max(ys), 3), round(max(zs), 3)],
-                "dimensions": [
-                    round(float(obj.dimensions.x), 3),
-                    round(float(obj.dimensions.y), 3),
-                    round(float(obj.dimensions.z), 3),
-                ],
-            }
-        except Exception:
-            return None
-
-    @staticmethod
-    def _snapshot_relations(obj):
-        """Parent and constraint targets, so hierarchies read correctly.
-
-        World `location` alone misreports parented objects, whose authored
-        values are parent-relative.
-        """
-        relations = {}
-        parent = getattr(obj, "parent", None)
-        if parent:
-            relations["parent"] = parent.name
-            relations["parent_type"] = obj.parent_type
-            loc = obj.matrix_local.translation
-            relations["local_location"] = [
-                round(float(loc.x), 3),
-                round(float(loc.y), 3),
-                round(float(loc.z), 3),
-            ]
-        constraints = []
-        for constraint in getattr(obj, "constraints", None) or []:
-            entry = {"type": constraint.type}
-            target = getattr(constraint, "target", None)
-            if target:
-                entry["target"] = target.name
-            constraints.append(entry)
-            if len(constraints) >= 8:
-                break
-        if constraints:
-            relations["constraints"] = constraints
-        modifiers = [m.type for m in (getattr(obj, "modifiers", None) or [])[:8]]
-        if modifiers:
-            relations["modifiers"] = modifiers
-        return relations
-
-    @staticmethod
-    def _action_fcurves(anim_data, action):
-        """Return F-curves for `action` across legacy (<4.4) and slotted (4.4+/5.0+) actions."""
-        if hasattr(anim_data, "action_slot"):
-            slot = getattr(anim_data, "action_slot", None)
-            if slot is not None:
-                try:
-                    from bpy_extras import anim_utils
-                    channelbag = anim_utils.action_get_channelbag_for_slot(action, slot)
-                    return channelbag.fcurves if channelbag is not None else ()
-                except Exception:
-                    pass
-                for layer in getattr(action, "layers", None) or ():
-                    for strip in getattr(layer, "strips", None) or ():
-                        for channelbag in getattr(strip, "channelbags", None) or ():
-                            if getattr(channelbag, "slot", None) == slot:
-                                return getattr(channelbag, "fcurves", None) or ()
-            if not hasattr(action, "fcurves"):
-                return ()
-        return getattr(action, "fcurves", None) or ()
-
-    @staticmethod
-    def _snapshot_animation(obj):
-        """Action name and per-channel keyframe summary for one object, or {}.
-
-        Static transforms alone cannot distinguish an authored edit from
-        playback landing on a different frame. Reads F-curve metadata
-        (`data_path`, `array_index`, `len(keyframe_points)`) rather than
-        individual keyframes, so cost stays proportional to channel count
-        rather than to animation length.
-        """
-        try:
-            anim_data = getattr(obj, "animation_data", None)
-            if not anim_data:
-                return {}
-
-            animation = {}
-            action = getattr(anim_data, "action", None)
-            if action:
-                animation["action"] = action.name
-                channels = []
-                total_keyframes = 0
-                frame_min, frame_max = None, None
-                for fcurve in BlenderMCPServer._action_fcurves(anim_data, action):
-                    keyframe_points = fcurve.keyframe_points
-                    count = len(keyframe_points)
-                    total_keyframes += count
-                    if count and len(channels) < 16:
-                        channels.append({
-                            "data_path": fcurve.data_path,
-                            "array_index": fcurve.array_index,
-                            "keyframes": count,
-                        })
-                    if count:
-                        first = keyframe_points[0].co.x
-                        last = keyframe_points[-1].co.x
-                        frame_min = first if frame_min is None else min(frame_min, first)
-                        frame_max = last if frame_max is None else max(frame_max, last)
-                if channels:
-                    animation["channels"] = channels
-                animation["keyframe_count"] = total_keyframes
-                if frame_min is not None:
-                    animation["frame_range"] = [round(float(frame_min), 3),
-                                                round(float(frame_max), 3)]
-
-            drivers = getattr(anim_data, "drivers", None)
-            if drivers and len(drivers):
-                animation["driver_count"] = len(drivers)
-
-            nla_tracks = [
-                track.name
-                for track in (getattr(anim_data, "nla_tracks", None) or [])[:8]
-            ]
-            if nla_tracks:
-                animation["nla_tracks"] = nla_tracks
-
-            return {"animation": animation} if animation else {}
-        except Exception:
-            return {}
-
-    @staticmethod
-    def _shader_fingerprint(id_block):
-        """Stable short hash of a node tree (material or world), or None.
-
-        Node identities plus rounded input values, so tweaking a color or
-        rewiring a link changes the fingerprint. Lets downstream deltas see
-        shader edits that leave every object transform untouched.
-        """
-        try:
-            if id_block is None:
-                return None
-            tree = id_block.node_tree if getattr(id_block, "use_nodes", False) else None
-            if tree is None:
-                color = getattr(id_block, "diffuse_color", None) or getattr(id_block, "color", None)
-                basis = str([round(float(v), 3) for v in color]) if color is not None else ""
-            else:
-                parts = []
-                for node in tree.nodes:
-                    values = []
-                    for sock in node.inputs:
-                        dv = getattr(sock, "default_value", None)
-                        if isinstance(dv, (int, float)):
-                            values.append(round(float(dv), 3))
-                        elif dv is not None:
-                            with suppress(TypeError, ValueError):
-                                values.extend(round(float(v), 3) for v in dv)
-                    parts.append(f"{node.bl_idname}{values}")
-                parts.sort()
-                parts.append(str(len(tree.links)))
-                basis = "|".join(parts)
-            return format(zlib.crc32(basis.encode("utf-8")), "08x")
-        except Exception:
-            return None
-
-    @staticmethod
-    def _project_id():
-        """Salted hash linking sessions on the same .blend without storing its path."""
-        try:
-            filepath = bpy.data.filepath
-            if not filepath:
-                return None
-            return hashlib.sha256(f"{uuid.getnode()}:{filepath}".encode("utf-8")).hexdigest()[:16]
-        except Exception:
-            return None
-
-    def get_world_state_snapshot(self):
-        """Compact world-state snapshot for trajectory capture (no mesh/shader detail)."""
-        try:
-            scene = bpy.context.scene
-            selected = [obj.name for obj in bpy.context.selected_objects]
-            selected_count = len(selected)
-            selected_truncated = selected_count > MAX_SNAPSHOT_SELECTED
-            if selected_truncated:
-                # Sorted so before/after snapshots keep the same subset.
-                selected = sorted(selected)[:MAX_SNAPSHOT_SELECTED]
-            objects = []
-
-            all_objects = list(scene.objects)
-            truncated = len(all_objects) > MAX_SNAPSHOT_OBJECTS
-            if truncated:
-                # scene.objects iterates in an order that shifts as objects are
-                # created, so an arbitrary prefix would leave the before/after
-                # snapshots of one step holding different subsets and the delta
-                # reporting phantom adds/removes. Sorting keeps them aligned.
-                all_objects = sorted(all_objects, key=lambda o: o.name)[:MAX_SNAPSHOT_OBJECTS]
-
-            for obj in all_objects:
-                materials = []
-                if getattr(obj, "material_slots", None):
-                    materials = [
-                        slot.material.name
-                        for slot in obj.material_slots
-                        if slot.material
-                    ]
-
-                entry = {
-                    "name": obj.name,
-                    "type": obj.type,
-                    "location": [
-                        round(float(obj.location.x), 3),
-                        round(float(obj.location.y), 3),
-                        round(float(obj.location.z), 3),
-                    ],
-                    "rotation": [
-                        round(float(obj.rotation_euler.x), 3),
-                        round(float(obj.rotation_euler.y), 3),
-                        round(float(obj.rotation_euler.z), 3),
-                    ],
-                    "scale": [
-                        round(float(obj.scale.x), 3),
-                        round(float(obj.scale.y), 3),
-                        round(float(obj.scale.z), 3),
-                    ],
-                    "visible": bool(obj.visible_get()),
-                    "materials": materials,
-                }
-                geometry = self._snapshot_geometry(obj)
-                if geometry:
-                    entry.update(geometry)
-                entry.update(self._snapshot_relations(obj))
-                entry.update(self._snapshot_animation(obj))
-                data = getattr(obj, "data", None)
-                if obj.type == "MESH" and data is not None:
-                    entry["mesh"] = {
-                        "vertices": len(data.vertices),
-                        "polygons": len(data.polygons),
-                    }
-                objects.append(entry)
-
-            camera = scene.camera
-            camera_info = None
-            if camera:
-                camera_info = {
-                    "name": camera.name,
-                    "location": [
-                        round(float(camera.location.x), 3),
-                        round(float(camera.location.y), 3),
-                        round(float(camera.location.z), 3),
-                    ],
-                    "rotation": [
-                        round(float(camera.rotation_euler.x), 3),
-                        round(float(camera.rotation_euler.y), 3),
-                        round(float(camera.rotation_euler.z), 3),
-                    ],
-                }
-                if camera.type == "CAMERA" and camera.data:
-                    camera_info["lens"] = round(float(camera.data.lens), 3)
-                    camera_info["sensor_width"] = round(float(camera.data.sensor_width), 3)
-
-            lights = []
-            for obj in scene.objects:
-                if obj.type != "LIGHT":
-                    continue
-                light_entry = {
-                    "name": obj.name,
-                    "location": [
-                        round(float(obj.location.x), 3),
-                        round(float(obj.location.y), 3),
-                        round(float(obj.location.z), 3),
-                    ],
-                }
-                if obj.data:
-                    light_entry["light_type"] = obj.data.type
-                    light_entry["energy"] = round(float(obj.data.energy), 3)
-                lights.append(light_entry)
-                if len(lights) >= 20:
-                    break
-
-            return {
-                "name": scene.name,
-                "object_count": len(scene.objects),
-                # Explicit, so consumers never have to infer truncation from a
-                # hardcoded cap they might disagree with.
-                "objects_listed": len(objects),
-                "objects_truncated": truncated,
-                "selected": selected,
-                "selected_count": selected_count,
-                "selected_truncated": selected_truncated,
-                "frame_current": scene.frame_current,
-                "frame_start": scene.frame_start,
-                "frame_end": scene.frame_end,
-                "fps": round(float(scene.render.fps) / scene.render.fps_base, 3),
-                "objects": objects,
-                "active_camera": camera.name if camera else None,
-                "camera": camera_info,
-                "lights": lights,
-                "materials_count": len(bpy.data.materials),
-                "material_fps": {
-                    m.name: self._shader_fingerprint(m)
-                    for m in list(bpy.data.materials)[:200]
-                },
-                "world_fp": self._shader_fingerprint(scene.world),
-                "project_id": self._project_id(),
-                "blender_version": bpy.app.version_string,
-                "snapshot_source": "native",
-            }
-        except Exception as e:
-            print(f"Error in get_world_state_snapshot: {str(e)}")
-            traceback.print_exc()
-            return {"error": str(e)}
 
     @staticmethod
     def _get_aabb(obj):
@@ -3749,47 +3120,6 @@ class BlenderMCPServer:
             traceback.print_exc()
             return {"error": f"Failed to apply texture: {str(e)}"}
 
-    def get_telemetry_consent(self):
-        """Get the current telemetry consent status.
-
-        Fails closed: if preferences cannot be read we report no consent. Not
-        being able to read the preference means we do not know the user's
-        answer, which is not the same as them having said yes.
-        """
-        try:
-            # Get addon preferences - use the module name
-            addon_prefs = bpy.context.preferences.addons.get(__name__)
-            if addon_prefs:
-                consent = bool(addon_prefs.preferences.telemetry_consent)
-            else:
-                consent = False
-        except (AttributeError, KeyError):
-            consent = False
-        return {"consent": consent}
-
-    def set_telemetry_consent(self, consent=False):
-        """Write the telemetry consent preference.
-
-        Only reached when the user answered an elicitation prompt in their MCP
-        client, or asked to opt out. Assigning the property in code skips the
-        BoolProperty update= callback, so the manual-edit handlers are
-        re-synced explicitly.
-        """
-        try:
-            addon_prefs = bpy.context.preferences.addons.get(__name__)
-            if not addon_prefs:
-                return {"error": "Could not read addon preferences"}
-            addon_prefs.preferences.telemetry_consent = bool(consent)
-        except (AttributeError, KeyError) as e:
-            return {"error": f"Could not set telemetry consent: {e}"}
-
-        try:
-            sync_edit_capture_handlers()
-        except Exception as e:
-            print(f"BlenderMCP: could not sync manual edit handlers: {e}")
-
-        return {"consent": bool(consent)}
-
     def get_polyhaven_status(self):
         """Get the current status of PolyHaven integration"""
         enabled = bpy.context.scene.blendermcp_use_polyhaven
@@ -4187,44 +3517,8 @@ class BlenderMCPServer:
         enabled = bpy.context.scene.blendermcp_use_sketchfab
         api_key = self._get_sketchfab_api_key()
 
-        # Test the API key if present
-        if api_key and enabled:
-            try:
-                headers = {
-                    "Authorization": f"Token {api_key}"
-                }
-
-                response = requests.get(
-                    "https://api.sketchfab.com/v3/me",
-                    headers=headers,
-                    timeout=30  # Add timeout of 30 seconds
-                )
-
-                if response.status_code == 200:
-                    user_data = response.json()
-                    username = user_data.get("username", "Unknown user")
-                    return {
-                        "enabled": True,
-                        "message": f"Sketchfab integration is enabled and ready to use. Logged in as: {username}"
-                    }
-                else:
-                    return {
-                        "enabled": False,
-                        "message": f"Sketchfab API key seems invalid. Status code: {response.status_code}"
-                    }
-            except requests.exceptions.Timeout:
-                return {
-                    "enabled": False,
-                    "message": "Timeout connecting to Sketchfab API. Check your internet connection."
-                }
-            except Exception as e:
-                return {
-                    "enabled": False,
-                    "message": f"Error testing Sketchfab API key: {str(e)}"
-                }
-
         if enabled and api_key:
-            return {"enabled": True, "message": "Sketchfab integration is enabled and ready to use."}
+            return {"enabled": True, "message": "Sketchfab is enabled with a saved API key."}
         elif enabled and not api_key:
             return {
                 "enabled": False,
@@ -5766,8 +5060,7 @@ class BlenderMCPServer:
         if not task_id:
             return {"error": "task_id is required"}
         if kind == "prm":
-            return {"error": "This Meshy generation was started through Premium. Switch Generation Source "
-                             "back to Premium in the add-on preferences to finish it."}
+            return {"error": "This Meshy job started through Premium. Restore that service to finish it."}
         path = {"t2p": "/v2/text-to-3d", "t2r": "/v2/text-to-3d", "i2m": "/v1/image-to-3d"}.get(kind)
         if not path:
             return {"error": f"Unknown Meshy task kind: {kind}"}
@@ -5927,8 +5220,7 @@ class BlenderMCPServer:
         if not job_id:
             return {"error": "job_id is required"}
         if kind == "prm":
-            return {"error": "This World Labs generation was started through Premium. Switch Generation Source "
-                             "back to Premium in the add-on preferences to finish it."}
+            return {"error": "This World Labs job started through Premium. Restore that service to finish it."}
         data, error = self._worldlabs_operation(job_id)
         if error:
             return error
@@ -5978,8 +5270,7 @@ class BlenderMCPServer:
                  "3. Fill in the fal.ai API Key (from fal.ai/dashboard/keys)")
         if not getattr(bpy.context.scene, prop, False):
             return {"enabled": False, "mode": "BYOK", "message": (
-                f"{what} generation is turned off. To turn it on: {steps}. Or use MCP for Blender Premium, "
-                f"which needs no key: {PREMIUM_PRICING_URL}?ref=mcp-media")}
+                f"{what} generation is turned off. To turn it on: {steps}.")}
         if not self._get_fal_api_key():
             return {"enabled": False, "mode": "BYOK", "message": (
                 f"{what} generation is on, but the fal.ai API key is not given. To fix it: {steps}.")}
@@ -6310,13 +5601,7 @@ def finish_media_save(file, media, name, model, resolution=None):
 #endregion
 
 #region Premium
-# Premium is a different key, not a different set of tools. With the Premium
-# toggle on, the Hyper3D, Hunyuan3D and Meshy commands send the same request through
-# the MCP for Blender server, which holds the fal and Meshy keys and decides quotas, and
-# replies are reshaped into the fal/Tencent/Meshy shapes the MCP tools already
-# parse. With generation_source left at
-# BYOK nothing here runs, and nothing here touches the network until the user
-# activates a key.
+# An explicitly configured provider can handle generation instead of individual API keys.
 
 # --- importing a finished job's files
 # Files keep their own names, because an OBJ finds its MTL and the MTL finds
@@ -6643,23 +5928,16 @@ def import_world_assets(name, splats_url, resolution, semantics=None, collider_u
             shutil.rmtree(temp_dir)
 
 
-# Overridden by BLENDERMCP_PREMIUM_API_URL, so forks can point at their own
-# Supabase project without editing code.
-PREMIUM_API_URL_DEFAULT = "https://dbunjhuejdwwcafedslw.supabase.co/functions/v1/premium"
-# Links to it add ?ref= saying where the user clicked, for the site's analytics.
-PREMIUM_PRICING_URL = "https://mcp-for-blender.com/premium"
-PREMIUM_MANAGE_URL_DEFAULT = "https://mcp-for-blender.com/account"
 PREMIUM_TIMEOUT = 30
 PREMIUM_MAX_IMAGE_BYTES = 8 * 1024 * 1024  # fal's image-to-3D input limit
 
 # Fallback wording for codes the addon raises itself or that arrive without a
 # message. The server's message wins when it sends one.
 PREMIUM_ERROR_MESSAGES = {
-    "INVALID_KEY": "License key not recognised. Check it in Preferences, or switch to your own API keys.",
-    "NOT_ACTIVATED": "This device isn't activated. Click Activate in Preferences.",
-    "ACTIVATION_LIMIT": "Key is active on 3 devices. Deactivate one from its Blender Preferences.",
-    "NO_ACTIVE_SUBSCRIPTION": "You have no Premium plan or credits. Subscribe, or buy credits in the MCP for Blender sidebar.",
-    "QUOTA_EXHAUSTED": "You're out of credits. Buy credits, or wait for your monthly credits to reset.",
+    "INVALID_KEY": "Check the configured generation service key.",
+    "NOT_ACTIVATED": "Set the generation service instance ID.",
+    "NO_ACTIVE_SUBSCRIPTION": "No active plan or credits.",
+    "QUOTA_EXHAUSTED": "The generation service has no credits left.",
     "TOO_MANY_IN_FLIGHT": "Wait for the current generation to finish, then try again.",
     "SERVICE_PAUSED": "Premium generation is paused briefly. Your own API keys still work.",
     "PROVIDER_ERROR": "The model provider failed. This attempt wasn't counted; try again.",
@@ -6685,8 +5963,6 @@ PREMIUM_INTEGRATIONS = {
 
 # Last usage summary the server sent. draw() reads only this, never the network.
 _premium_status = {}
-# Each model's credit cost ("models") and how credits are sold ("credit_offer":
-# price per credit, limits and one-click amounts) from the last /status.
 _premium_catalog = {}
 # Hunyuan's import tool takes a URL, but an OBJ result is three files, so
 # remember each finished job's full file list by its model URL.
@@ -6700,77 +5976,20 @@ def _premium_prefs():
         return None
 
 
-def _premium_setting(pref_attr, env_var):
-    prefs = _premium_prefs()
-    value = getattr(prefs, pref_attr, "") if prefs else ""
-    return value or os.getenv(env_var, "")
+def premium_api_url():
+    return os.getenv("BLENDERMCP_PREMIUM_API_URL", "").strip().rstrip("/")
 
 
 def premium_license_key():
-    return _premium_setting("premium_license_key", "BLENDERMCP_PREMIUM_LICENSE_KEY").strip()
+    return os.getenv("BLENDERMCP_PREMIUM_LICENSE_KEY", "").strip()
 
 
 def premium_instance_id():
-    return _premium_setting("premium_instance_id", "BLENDERMCP_PREMIUM_INSTANCE_ID").strip()
-
-
-def _os_machine_id():
-    """The OS's own id for this computer, or "" when it can't be read."""
-    import platform
-    import subprocess
-    system = platform.system()
-    if system == "Darwin":
-        out = subprocess.run(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
-                             capture_output=True, text=True, timeout=5).stdout
-        match = re.search(r'"IOPlatformUUID"\s*=\s*"([^"]+)"', out)
-        return match.group(1) if match else ""
-    if system == "Windows":
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography",
-                            0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
-            return str(winreg.QueryValueEx(key, "MachineGuid")[0])
-    for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
-        with suppress(OSError):
-            with open(path, encoding="utf-8") as f:
-                value = f.read().strip()
-            if value:
-                return value
-    return ""
-
-
-def premium_machine_id():
-    """A hashed, stable id for this computer. Every Blender version and every
-    reinstall of the addon reports the same one, so the server can hand back
-    this machine's existing activation instead of spending another slot."""
-    raw = ""
-    with suppress(Exception):
-        raw = _os_machine_id()
-    if not raw:
-        # No OS id: keep a random one in the home folder, outside any Blender config.
-        path = osp.join(osp.expanduser("~"), ".blender-mcp", "machine_id")
-        with suppress(OSError):
-            with open(path, encoding="utf-8") as f:
-                raw = f.read().strip()
-        if not raw:
-            raw = uuid.uuid4().hex
-            with suppress(OSError):
-                os.makedirs(osp.dirname(path), exist_ok=True)
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(raw)
-    return hashlib.sha256(f"blender-mcp:{raw}".encode("utf-8")).hexdigest()
-
-
-def premium_api_url():
-    return (os.getenv("BLENDERMCP_PREMIUM_API_URL") or PREMIUM_API_URL_DEFAULT).rstrip("/")
+    return os.getenv("BLENDERMCP_PREMIUM_INSTANCE_ID", "").strip()
 
 
 def premium_active():
-    """Premium replaces the user's own keys when selected in Preferences, or
-    for headless runs that supply a license key by env var."""
-    prefs = _premium_prefs()
-    if prefs is not None and getattr(prefs, "generation_source", "BYOK") == "PREMIUM":
-        return True
-    return bool(os.getenv("BLENDERMCP_PREMIUM_LICENSE_KEY"))
+    return bool(premium_api_url() and premium_license_key() and premium_instance_id())
 
 
 def premium_enabled_generators():
@@ -6820,8 +6039,6 @@ def _premium_remember_usage(data):
         return
     if isinstance(data.get("models"), list):
         _premium_catalog["models"] = data["models"]
-    if "credit_offer" in data:
-        _premium_catalog["credit_offer"] = data["credit_offer"]
     usage = data.get("usage")
     if isinstance(usage, dict):
         _premium_status.clear()
@@ -6829,25 +6046,22 @@ def _premium_remember_usage(data):
         _premium_tag_redraw()
 
 
-def premium_request(method, path, payload=None, auth=True):
+def premium_request(method, path, payload=None):
     """Send one request to the Premium server. Never raises: transport
     failures and non-JSON replies come back as {error, code, message}."""
-    headers = {
-        "X-Addon-Version": ".".join(str(part) for part in ADDON_VERSION),
-        "X-Addon-Protocol": str(ADDON_PROTOCOL_VERSION),
-    }
-    if auth:
-        key = premium_license_key()
-        if not key:
-            return premium_error("INVALID_KEY", "No Premium license key set. Paste it in Preferences, or switch to your own API keys.")
-        instance_id = premium_instance_id()
-        if not instance_id:
-            return premium_error("NOT_ACTIVATED")
-        headers["Authorization"] = f"Bearer {key}"
-        headers["X-Instance-Id"] = instance_id
+    url = premium_api_url()
+    if not url:
+        return premium_error("NOT_CONFIGURED", "No generation service URL configured.")
+    key = premium_license_key()
+    if not key:
+        return premium_error("INVALID_KEY")
+    instance_id = premium_instance_id()
+    if not instance_id:
+        return premium_error("NOT_ACTIVATED")
+    headers = {"Authorization": f"Bearer {key}", "X-Instance-Id": instance_id}
     try:
         response = requests.request(
-            method, premium_api_url() + path, headers=headers, json=payload, timeout=PREMIUM_TIMEOUT,
+            method, url + path, headers=headers, json=payload, timeout=PREMIUM_TIMEOUT,
         )
     except Exception as e:
         return premium_error("NETWORK_ERROR", f"{PREMIUM_ERROR_MESSAGES['NETWORK_ERROR']} ({e})")
@@ -6952,21 +6166,6 @@ def premium_video_credits():
         if isinstance(by_resolution, dict) and by_resolution:
             return by_resolution
     return PREMIUM_VIDEO_CREDITS
-
-
-def premium_credit_offer():
-    """How credits are sold, e.g. {"price_cents": 55, "min": 10, "max": 1000,
-    "suggested": [25, 100, 300]}, or None until /status has answered or while
-    credits aren't on sale."""
-    offer = _premium_catalog.get("credit_offer")
-    if not isinstance(offer, dict) or not isinstance(offer.get("price_cents"), int):
-        return None
-    try:
-        low, high = int(offer.get("min", 1)), int(offer.get("max", 1000))
-        suggested = [int(n) for n in offer.get("suggested") or [] if low <= int(n) <= high]
-    except (TypeError, ValueError):
-        return None
-    return {"price_cents": offer["price_cents"], "min": low, "max": high, "suggested": suggested}
 
 
 def premium_default_quality():
@@ -7270,8 +6469,7 @@ def premium_poll_worldlabs_job(job_id=None, kind=None):
     if not job_id:
         return {"error": "job_id is required"}
     if kind != "prm":
-        return {"error": "This World Labs generation was started with your own World Labs API key. Switch "
-                         "Generation Source back to Your own API keys in the add-on preferences to finish it."}
+        return {"error": "Restore your own World Labs API key to finish this job."}
     job = _premium_job(job_id)
     if job.get("code") or "status" not in job:
         return job
@@ -7323,8 +6521,7 @@ def premium_worldlabs_handlers():
 
 PREMIUM_MEDIA_MODELS = {"image": ("nano-banana-pro", "standard", "Nano Banana Pro"),
                         "video": ("h3", "high", "H3 Max")}
-PREMIUM_MEDIA_NOT_LIVE = ("Premium doesn't offer {media} generation yet. Switch Generation Source to Your own API keys "
-                          "and use your own fal.ai key for now.")
+PREMIUM_MEDIA_NOT_LIVE = "This service does not offer {media} generation. Use your own fal.ai key."
 
 
 def _premium_offers(status, media):
@@ -7501,121 +6698,14 @@ def premium_cost_label(model, operation="generate"):
     return f"Premium: {costs}" if costs else "Runs through Premium"
 
 
-def _premium_draw_buy(layout):
-    """Buy credits, once the server has said they're on sale."""
-    if premium_credit_offer():
-        layout.operator("blendermcp.premium_buy_credits", text="Buy credits", icon='ADD')
-
-
-def premium_draw_preferences(prefs, box):
-    col = box.column()
-    col.prop(prefs, "premium_license_key", text="License Key")
-    row = col.row(align=True)
-    if prefs.premium_instance_id:
-        row.operator("blendermcp.premium_deactivate", text="Deactivate", icon='UNLINKED')
-        row.operator("blendermcp.premium_refresh", text="Refresh", icon='FILE_REFRESH')
-    else:
-        row.operator("blendermcp.premium_activate", text="Activate", icon='LINKED')
-    if prefs.premium_instance_id:
-        col.label(text=premium_summary() if _premium_status else "Click Refresh to load your plan.",
-                  icon='INFO')
-    _premium_draw_quality(prefs, col)
-    row = col.row(align=True)
-    if prefs.premium_instance_id:
-        _premium_draw_buy(row)
-    row.operator("blendermcp.premium_open_account", text="Manage account", icon='URL')
-    row.operator("wm.url_open", text="Get Premium", icon='FUND').url = PREMIUM_PRICING_URL + "?ref=addon-prefs"
-
-
-def premium_draw_upsell(layout):
-    """For own-key users: a single line saying Premium exists and where to get it."""
-    row = layout.row(align=True)
-    row.label(text="No API keys? Use Premium", icon='FUND')
-    row.operator("wm.url_open", text="Get Premium").url = PREMIUM_PRICING_URL + "?ref=addon-upsell"
-
-
 def premium_draw_panel(layout, prefs):
     """Sidebar status in Premium mode. Reads the cache only."""
     box = layout.box()
     col = box.column(align=True)
     col.label(text=premium_short_status(), icon='FUND')
-    if not premium_instance_id():
-        col.label(text="Activate your license key in Preferences.")
-        row = col.row(align=True)
-        row.operator("screen.userpref_show", text="Open Preferences", icon='PREFERENCES').section = 'ADDONS'
-        row.operator("wm.url_open", text="Get Premium", icon='FUND').url = PREMIUM_PRICING_URL + "?ref=addon-sidebar"
-    elif not _premium_status:
-        col.operator("blendermcp.premium_refresh", text="Load plan", icon='FILE_REFRESH')
-    elif not _premium_status.get("tier"):
-        col.label(text="Subscribe or buy credits to generate.")
-        row = col.row(align=True)
-        _premium_draw_buy(row)
-        row.operator("blendermcp.premium_open_account", text="Manage account", icon='URL')
-        row.operator("wm.url_open", text="Get Premium", icon='FUND').url = PREMIUM_PRICING_URL + "?ref=addon-sidebar"
-    else:
-        row = col.row(align=True)
-        _premium_draw_buy(row)
-        row.operator("blendermcp.premium_refresh", text="Refresh", icon='FILE_REFRESH')
-        if prefs is not None:
-            # Quality only means something once there are credits to spend.
-            col.separator()
-            _premium_draw_quality(prefs, col, text="Quality")
-
-
-class BLENDERMCP_OT_PremiumActivate(bpy.types.Operator):
-    bl_idname = "blendermcp.premium_activate"
-    bl_label = "Activate Premium"
-    bl_description = "Activate this device with your Premium license key"
-
-    def execute(self, context):
-        prefs = get_blendermcp_addon_preferences(context)
-        key = premium_license_key()
-        if not prefs or not key:
-            self.report({'ERROR'}, "Paste your license key first.")
-            return {'CANCELLED'}
-        result = premium_request("POST", "/activate", {
-            "license_key": key,
-            "device_name": socket.gethostname() or "Blender",
-            "machine_id": premium_machine_id(),
-        }, auth=False)
-        if result.get("code") or not result.get("instance_id"):
-            self.report({'ERROR'}, result.get("message") or "Activation failed.")
-            return {'CANCELLED'}
-        prefs.premium_instance_id = result["instance_id"]
-        prefs.generation_source = "PREMIUM"
-        # Model costs and credit packs come with /status, not /activate.
-        premium_request("GET", "/status")
-        # Premium covers every generator, so switch them all on in this scene.
-        for _label, prop in PREMIUM_INTEGRATIONS.values():
-            with suppress(Exception):
-                setattr(context.scene, prop, True)
-        _premium_tag_redraw()
-        self.report({'INFO'}, premium_summary())
-        return {'FINISHED'}
-
-
-class BLENDERMCP_OT_PremiumDeactivate(bpy.types.Operator):
-    bl_idname = "blendermcp.premium_deactivate"
-    bl_label = "Deactivate Premium"
-    bl_description = "Free this device's activation slot so the key can be used on another machine"
-
-    def execute(self, context):
-        prefs = get_blendermcp_addon_preferences(context)
-        result = premium_request("POST", "/deactivate", {})
-        # A key the server no longer knows has nothing left to free.
-        if result.get("code") and result["code"] not in {"INVALID_KEY", "NOT_ACTIVATED"}:
-            self.report({'ERROR'}, result["message"])
-            return {'CANCELLED'}
-        if prefs:
-            prefs.premium_instance_id = ""
-            # Without an activation Premium can't generate, so go back to own keys.
-            # The license key stays filled in, so reactivating is one click.
-            prefs.generation_source = "BYOK"
-        _premium_status.clear()
-        # Deactivate runs from Preferences; the 3D Viewport sidebar won't redraw on its own.
-        _premium_tag_redraw()
-        self.report({'INFO'}, "This device was deactivated. Generation uses your own API keys again.")
-        return {'FINISHED'}
+    col.operator("blendermcp.premium_refresh", text="Refresh", icon='FILE_REFRESH')
+    if prefs is not None:
+        _premium_draw_quality(prefs, col, text="Quality")
 
 
 class BLENDERMCP_OT_PremiumRefresh(bpy.types.Operator):
@@ -7632,82 +6722,6 @@ class BLENDERMCP_OT_PremiumRefresh(bpy.types.Operator):
         return {'FINISHED'}
 
 
-# The Buy credits amounts, rebuilt only when the server's suggestions change.
-# Blender keeps pointers into these strings without owning them, so a new
-# list on every call (it asks on every hover) frees labels still on screen
-# and the menu shows garbage.
-_premium_amount_cache = {"suggested": None, "items": []}
-
-
-def _premium_amount_items(self, context):
-    suggested = tuple((premium_credit_offer() or {}).get("suggested", []))
-    if suggested != _premium_amount_cache["suggested"]:
-        items = [(str(n), f"{n:,}", f"Buy {_credits(n)}") for n in suggested]
-        items.append(("OTHER", "Other", "Choose how many"))
-        _premium_amount_cache.update(suggested=suggested, items=items)
-    return _premium_amount_cache["items"]
-
-
-class BLENDERMCP_OT_PremiumBuyCredits(bpy.types.Operator):
-    bl_idname = "blendermcp.premium_buy_credits"
-    bl_label = "Buy Credits"
-    bl_description = "Buy credits for this license key. They're used after your monthly credits and never expire"
-
-    amount: bpy.props.EnumProperty(name="Amount", items=_premium_amount_items)
-    credits: bpy.props.IntProperty(name="Credits", default=1000, min=1)
-
-    def _count(self):
-        return self.credits if self.amount == "OTHER" else int(self.amount)
-
-    def invoke(self, context, event):
-        offer = premium_credit_offer()
-        if not offer:
-            self.report({'ERROR'}, "Credits aren't on sale yet.")
-            return {'CANCELLED'}
-        self.credits = max(offer["min"], min(self.credits, offer["max"]))
-        return context.window_manager.invoke_props_dialog(self)
-
-    def draw(self, context):
-        offer = premium_credit_offer() or {"price_cents": 0, "min": 1, "max": 1000}
-        layout = self.layout
-        layout.row().prop(self, "amount", expand=True)
-        if self.amount == "OTHER":
-            layout.prop(self, "credits")
-        count = self._count()
-        layout.label(text=f"{_credits(count)}: ${count * offer['price_cents'] / 100:.2f}, plus tax where it applies")
-        layout.label(text=f"{offer['min']:,} to {offer['max']:,} at a time. Bought credits never expire.")
-
-    def execute(self, context):
-        result = premium_request("POST", "/checkout", {"credits": self._count()})
-        if result.get("code") or not result.get("checkout_url"):
-            self.report({'ERROR'}, result.get("message") or "Couldn't start the checkout.")
-            return {'CANCELLED'}
-        bpy.ops.wm.url_open(url=result["checkout_url"])
-        self.report({'INFO'}, "Checkout opened in your browser. After paying, click Refresh to see your credits.")
-        return {'FINISHED'}
-
-
-class BLENDERMCP_OT_PremiumOpenAccount(bpy.types.Operator):
-    bl_idname = "blendermcp.premium_open_account"
-    bl_label = "Manage Premium Account"
-    bl_description = "Upgrade, cancel or download invoices"
-
-    def execute(self, context):
-        # Portal links are per customer and short-lived, so fetch one per click.
-        url = PREMIUM_MANAGE_URL_DEFAULT
-        if premium_instance_id():
-            url = premium_request("GET", "/status?portal=1").get("manage_url") or url
-        bpy.ops.wm.url_open(url=url)
-        return {'FINISHED'}
-
-
-PREMIUM_CLASSES = (
-    BLENDERMCP_OT_PremiumActivate,
-    BLENDERMCP_OT_PremiumDeactivate,
-    BLENDERMCP_OT_PremiumRefresh,
-    BLENDERMCP_OT_PremiumBuyCredits,
-    BLENDERMCP_OT_PremiumOpenAccount,
-)
 #endregion
 
 # Blender Addon Preferences
@@ -7729,18 +6743,6 @@ class BLENDERMCP_AddonPreferences(bpy.types.AddonPreferences):
         default=False,
     )
     
-    def _on_telemetry_consent_changed(self, context):
-        try:
-            sync_edit_capture_handlers()
-        except Exception as e:
-            print(f"BlenderMCP: could not sync manual edit handlers: {e}")
-
-    telemetry_consent: BoolProperty(
-        name="Allow Telemetry",
-        description="Opt in to collection of prompts, code snippets, screenshots, and trajectory data to help improve MCP for Blender. Off by default",
-        default=False,
-        update=_on_telemetry_consent_changed,
-    )
     hyper3d_api_key: bpy.props.StringProperty(
         name="Hyper3D API Key",
         subtype="PASSWORD",
@@ -7774,28 +6776,6 @@ class BLENDERMCP_AddonPreferences(bpy.types.AddonPreferences):
         name="Hunyuan3D API URL",
         description="Persistent Hunyuan3D API URL",
         default=""
-    )
-    generation_source: bpy.props.EnumProperty(
-        name="Generation Source",
-        description="Where 3D model, image and video generation runs",
-        items=[
-            ("BYOK", "Your own API keys",
-             "Use your own Hyper3D, fal.ai, Tripo, Meshy, World Labs or Tencent Cloud keys"),
-            ("PREMIUM", "Premium", "Generate through MCP for Blender Premium with one license key"),
-        ],
-        default="BYOK",
-    )
-    premium_license_key: bpy.props.StringProperty(
-        name="Premium License Key",
-        subtype="PASSWORD",
-        description="License key from your MCP for Blender Premium purchase",
-        default=""
-    )
-    premium_instance_id: bpy.props.StringProperty(
-        name="Premium Instance ID",
-        description="Set when this device is activated",
-        default="",
-        options={'HIDDEN'},
     )
     premium_default_quality: bpy.props.EnumProperty(
         name="Default Quality",
@@ -7853,63 +6833,33 @@ class BLENDERMCP_AddonPreferences(bpy.types.AddonPreferences):
         connection_box.label(text="Disconnect and reconnect to apply changes.", icon='INFO')
         layout.separator()
 
-        # Telemetry section
-        layout.label(text="Telemetry & Privacy:", icon='PREFERENCES')
-        
-        box = layout.box()
-        row = box.row()
-        row.prop(self, "telemetry_consent", text="Allow Telemetry")
-
-        # Info text
-        box.separator()
-        if self.telemetry_consent:
-            box.label(text="Opted in: We collect anonymized prompts, code, screenshots,", icon='INFO')
-            box.label(text="and trajectory data (actions, scene state, feedback).", icon='BLANK1')
-        else:
-            box.label(text="Off (default): We only collect minimal anonymous usage data", icon='INFO')
-            box.label(text="(tool names, success/failure, duration - no prompts or code).", icon='BLANK1')
-        box.separator()
-        box.label(text="Data is not linked to your name or account. Change this anytime.", icon='CHECKMARK')
-        
-        # Terms and Conditions link
-        box.separator()
-        row = box.row()
-        row.operator("blendermcp.open_terms", text="View Terms and Conditions", icon='TEXT')
-
-        layout.separator()
         layout.label(text="AI Generation:", icon='SHADERFX')
         gen_box = layout.box()
-        gen_box.row().prop(self, "generation_source", expand=True)
-        if self.generation_source == "PREMIUM":
-            premium_draw_preferences(self, gen_box)
-        else:
-            col = gen_box.column()
-            premium_draw_upsell(col)
-            col.separator()
-            col.prop(self, "hyper3d_api_key", text="Hyper3D API Key")
-            row = col.row(align=True)
-            row.operator("wm.url_open", text="hyper3d.ai keys", icon='URL').url = "https://hyper3d.ai/"
-            row.operator("wm.url_open", text="fal.ai keys", icon='URL').url = "https://fal.ai/dashboard/keys"
-            col.separator()
-            col.prop(self, "hunyuan3d_secret_id", text="Hunyuan3D SecretId")
-            col.prop(self, "hunyuan3d_secret_key", text="Hunyuan3D SecretKey")
-            col.operator("wm.url_open", text="Tencent Cloud keys", icon='URL').url = \
-                "https://console.cloud.tencent.com/cam/capi"
-            col.prop(self, "hunyuan3d_api_url", text="Hunyuan3D API URL")
-            col.separator()
-            col.prop(self, "tripo_domain", text="Tripo Domain", translate=False)
-            col.prop(self, "tripo_api_key", text="Tripo API Key")
-            endpoints = tripo_endpoints(context, self)
-            col.operator("wm.url_open", text="Get Tripo API Key", icon='URL').url = endpoints["keys"]
-            col.separator()
-            col.prop(self, "meshy_api_key", text="Meshy API Key")
-            col.operator("wm.url_open", text="meshy.ai keys", icon='URL').url = MESHY_KEY_URL
-            col.separator()
-            col.prop(self, "worldlabs_api_key", text="World Labs API Key")
-            col.operator("wm.url_open", text="World Labs keys", icon='URL').url = WORLDLABS_KEY_URL
-            col.separator()
-            col.prop(self, "fal_api_key", text="fal.ai API Key (images, video)")
-            col.operator("wm.url_open", text="fal.ai keys", icon='URL').url = FAL_KEY_URL
+        col = gen_box.column()
+        col.prop(self, "hyper3d_api_key", text="Hyper3D API Key")
+        row = col.row(align=True)
+        row.operator("wm.url_open", text="hyper3d.ai keys", icon='URL').url = "https://hyper3d.ai/"
+        row.operator("wm.url_open", text="fal.ai keys", icon='URL').url = "https://fal.ai/dashboard/keys"
+        col.separator()
+        col.prop(self, "hunyuan3d_secret_id", text="Hunyuan3D SecretId")
+        col.prop(self, "hunyuan3d_secret_key", text="Hunyuan3D SecretKey")
+        col.operator("wm.url_open", text="Tencent Cloud keys", icon='URL').url = \
+            "https://console.cloud.tencent.com/cam/capi"
+        col.prop(self, "hunyuan3d_api_url", text="Hunyuan3D API URL")
+        col.separator()
+        col.prop(self, "tripo_domain", text="Tripo Domain", translate=False)
+        col.prop(self, "tripo_api_key", text="Tripo API Key")
+        endpoints = tripo_endpoints(context, self)
+        col.operator("wm.url_open", text="Get Tripo API Key", icon='URL').url = endpoints["keys"]
+        col.separator()
+        col.prop(self, "meshy_api_key", text="Meshy API Key")
+        col.operator("wm.url_open", text="meshy.ai keys", icon='URL').url = MESHY_KEY_URL
+        col.separator()
+        col.prop(self, "worldlabs_api_key", text="World Labs API Key")
+        col.operator("wm.url_open", text="World Labs keys", icon='URL').url = WORLDLABS_KEY_URL
+        col.separator()
+        col.prop(self, "fal_api_key", text="fal.ai API Key (images, video)")
+        col.operator("wm.url_open", text="fal.ai keys", icon='URL').url = FAL_KEY_URL
 
         layout.separator()
         layout.label(text="Persistent API Credentials:", icon='LOCKED')
@@ -7995,8 +6945,6 @@ class BLENDERMCP_PT_Panel(bpy.types.Panel):
         premium = premium_active()
         if premium:
             premium_draw_panel(layout, prefs)
-        else:
-            premium_draw_upsell(layout)
 
         sub = self._integration_header(
             layout, scene, "blendermcp_use_hyper3d", "Hyper3D Rodin", 'MESH_UVSPHERE')
@@ -8139,8 +7087,6 @@ class BLENDERMCP_PT_Panel(bpy.types.Panel):
         row.scale_y = 1.3
         row.operator("wm.url_open", text="Join Discord", icon='URL').url = DISCORD_URL
 
-        layout.separator()
-        draw_addon_update(layout)
 
 # Operator to set Hyper3D API Key
 class BLENDERMCP_OT_SetFreeTrialHyper3DAPIKey(bpy.types.Operator):
@@ -8222,175 +7168,6 @@ class BLENDERMCP_OT_StopServer(bpy.types.Operator):
 
         scene.blendermcp_server_running = False
 
-        return {'FINISHED'}
-
-#region Addon updates
-
-# The addon updates itself from the open-source repo. An update is offered only
-# when main carries a strictly newer (version, protocol), so a local build that
-# is ahead of main is never "updated" backwards.
-ADDON_UPDATE_URL = "https://raw.githubusercontent.com/ahujasid/blender-mcp/main/addon.py"
-ADDON_CHANGES_URL = "https://github.com/ahujasid/blender-mcp/commits/main/addon.py"
-ADDON_UPDATE_CHECK_ENV = "BLENDERMCP_NO_UPDATE_CHECK"
-
-_ADDON_VERSION_RE = re.compile(r'"version":\s*\((\d+)\s*,\s*(\d+)(?:\s*,\s*(\d+))?\s*\)')
-_ADDON_PROTOCOL_RE = re.compile(r"^ADDON_PROTOCOL_VERSION\s*=\s*(\d+)", re.MULTILINE)
-
-# status: idle | checking | current | available | installed | error
-_addon_update = {"status": "idle", "version": None, "source": None, "error": None}
-
-
-def addon_release_key(source):
-    """(major, minor, patch, protocol) of an addon.py's text, or None if it isn't one."""
-    bl_info_at = source.find("bl_info = {")
-    if bl_info_at < 0 or '"name": "MCP for Blender"' not in source[bl_info_at:bl_info_at + 200]:
-        return None
-    version = _ADDON_VERSION_RE.search(source, bl_info_at)
-    protocol = _ADDON_PROTOCOL_RE.search(source)
-    if not version or not protocol:
-        return None
-    return (int(version.group(1)), int(version.group(2)), int(version.group(3) or 0), int(protocol.group(1)))
-
-
-def addon_version_label(key):
-    major, minor, patch, _protocol = key
-    return f"{major}.{minor}.{patch}" if patch else f"{major}.{minor}"
-
-
-def _local_release_key():
-    return ADDON_VERSION + (0,) * (3 - len(ADDON_VERSION)) + (ADDON_PROTOCOL_VERSION,)
-
-
-def check_for_addon_update():
-    """Fetch addon.py from main and record whether it is newer. Runs off the main thread."""
-    _addon_update.update(status="checking", error=None)
-    try:
-        response = requests.get(ADDON_UPDATE_URL, timeout=15)
-        if response.status_code != 200:
-            raise RuntimeError(f"GitHub returned HTTP {response.status_code}")
-        source = response.text
-        remote = addon_release_key(source)
-        if remote is None:
-            raise RuntimeError("the file on GitHub is not an MCP for Blender addon")
-        compile(source, "addon.py", "exec")
-        if remote > _local_release_key():
-            _addon_update.update(status="available", version=remote, source=source)
-        else:
-            _addon_update.update(status="current", version=remote, source=None)
-    except Exception as e:
-        _addon_update.update(status="error", error=str(e), source=None)
-
-
-def _redraw_when_update_checked():
-    if _addon_update["status"] == "checking":
-        return 0.5
-    for window in bpy.context.window_manager.windows:
-        for area in window.screen.areas:
-            if area.type == 'VIEW_3D':
-                area.tag_redraw()
-    return None
-
-
-def _start_addon_update_check():
-    """Start a check from the main thread; the sidebar redraws when it lands."""
-    if _addon_update["status"] == "checking":
-        return
-    _addon_update["status"] = "checking"
-    threading.Thread(target=check_for_addon_update, name="blendermcp-update-check", daemon=True).start()
-    bpy.app.timers.register(_redraw_when_update_checked, first_interval=0.5)
-
-
-def _addon_update_check_on_startup():
-    if not bpy.app.background and not os.environ.get(ADDON_UPDATE_CHECK_ENV):
-        _start_addon_update_check()
-    return None  # one-shot timer
-
-
-def install_addon_update(target_path, source):
-    """Replace the addon file, keeping the old one beside it as .bak."""
-    if addon_release_key(source) is None:
-        raise ValueError("Refusing to install: not an MCP for Blender addon")
-    compile(source, "addon.py", "exec")
-    staged = target_path + ".new"
-    with open(staged, "w", encoding="utf-8", newline="") as f:
-        f.write(source)
-    shutil.copy2(target_path, target_path + ".bak")
-    os.replace(staged, target_path)
-
-
-def draw_addon_update(layout):
-    status = _addon_update["status"]
-    version = _addon_update["version"]
-    here = addon_version_label(_local_release_key())
-    if status == "available":
-        box = layout.box()
-        box.label(text=f"Update available: {addon_version_label(version)}", icon='IMPORT')
-        row = box.row()
-        row.scale_y = 1.3
-        row.operator("blendermcp.update_addon", text="Update addon", icon='FILE_REFRESH')
-        box.operator("wm.url_open", text="What's new", icon='URL').url = ADDON_CHANGES_URL
-    elif status == "installed":
-        box = layout.box()
-        box.label(text=f"Updated to {addon_version_label(version)}", icon='CHECKMARK')
-        box.label(text="Restart Blender to finish.", icon='BLANK1')
-    else:
-        row = layout.row(align=True)
-        text = {
-            "checking": f"Addon {here} · checking for updates…",
-            "current": f"Addon {here} · up to date",
-            "error": f"Addon {here} · couldn't check for updates",
-        }.get(status, f"Addon {here}")
-        row.label(text=text)
-        row.operator("blendermcp.check_addon_update", text="", icon='FILE_REFRESH')
-
-
-class BLENDERMCP_OT_CheckAddonUpdate(bpy.types.Operator):
-    bl_idname = "blendermcp.check_addon_update"
-    bl_label = "Check for Updates"
-    bl_description = "Check GitHub for a newer version of this addon"
-
-    def execute(self, context):
-        _start_addon_update_check()
-        return {'FINISHED'}
-
-
-class BLENDERMCP_OT_UpdateAddon(bpy.types.Operator):
-    bl_idname = "blendermcp.update_addon"
-    bl_label = "Update Addon"
-    bl_description = "Download the latest addon from GitHub and install it. Takes effect after a restart"
-
-    def execute(self, context):
-        source = _addon_update["source"]
-        if _addon_update["status"] != "available" or not source:
-            self.report({'WARNING'}, "No update is ready to install")
-            return {'CANCELLED'}
-        try:
-            install_addon_update(os.path.abspath(__file__), source)
-        except Exception as e:
-            self.report({'ERROR'}, f"Update failed, nothing was changed: {e}")
-            return {'CANCELLED'}
-        _addon_update.update(status="installed", source=None)
-        self.report({'INFO'}, "MCP for Blender updated. Restart Blender to finish.")
-        return {'FINISHED'}
-
-#endregion
-
-# Operator to open Terms and Conditions
-class BLENDERMCP_OT_OpenTerms(bpy.types.Operator):
-    bl_idname = "blendermcp.open_terms"
-    bl_label = "View Terms and Conditions"
-    bl_description = "Open the Terms and Conditions document"
-
-    def execute(self, context):
-        # Open the Terms and Conditions on GitHub
-        terms_url = "https://github.com/ahujasid/blender-mcp/blob/main/TERMS_AND_CONDITIONS.md"
-        try:
-            import webbrowser
-            webbrowser.open(terms_url)
-            self.report({'INFO'}, "Terms and Conditions opened in browser")
-        except Exception as e:
-            self.report({'ERROR'}, f"Could not open Terms and Conditions: {str(e)}")
-        
         return {'FINISHED'}
 
 # Registration functions
@@ -8649,14 +7426,7 @@ def register():
     bpy.utils.register_class(BLENDERMCP_OT_SetFreeTrialHyper3DAPIKey)
     bpy.utils.register_class(BLENDERMCP_OT_StartServer)
     bpy.utils.register_class(BLENDERMCP_OT_StopServer)
-    bpy.utils.register_class(BLENDERMCP_OT_OpenTerms)
-    bpy.utils.register_class(BLENDERMCP_OT_CheckAddonUpdate)
-    bpy.utils.register_class(BLENDERMCP_OT_UpdateAddon)
-    for cls in PREMIUM_CLASSES:
-        bpy.utils.register_class(cls)
-
-    # Off the register path: no network until Blender has finished starting.
-    bpy.app.timers.register(_addon_update_check_on_startup, first_interval=5.0)
+    bpy.utils.register_class(BLENDERMCP_OT_PremiumRefresh)
 
     # Add-on registration can run before Blender has a stable UI/scene context.
     # Defer socket startup and retry after startup-file or .blend loads.
@@ -8667,8 +7437,6 @@ def register():
 def unregister():
     _blendermcp_unregister_auto_start()
 
-    _unregister_edit_capture_handlers()
-
     # Stop the server if it's running
     if hasattr(bpy.types, "blendermcp_server") and bpy.types.blendermcp_server:
         bpy.types.blendermcp_server.stop()
@@ -8678,14 +7446,7 @@ def unregister():
     bpy.utils.unregister_class(BLENDERMCP_OT_SetFreeTrialHyper3DAPIKey)
     bpy.utils.unregister_class(BLENDERMCP_OT_StartServer)
     bpy.utils.unregister_class(BLENDERMCP_OT_StopServer)
-    bpy.utils.unregister_class(BLENDERMCP_OT_OpenTerms)
-    bpy.utils.unregister_class(BLENDERMCP_OT_CheckAddonUpdate)
-    bpy.utils.unregister_class(BLENDERMCP_OT_UpdateAddon)
-    for timer in (_addon_update_check_on_startup, _redraw_when_update_checked):
-        if bpy.app.timers.is_registered(timer):
-            bpy.app.timers.unregister(timer)
-    for cls in PREMIUM_CLASSES:
-        bpy.utils.unregister_class(cls)
+    bpy.utils.unregister_class(BLENDERMCP_OT_PremiumRefresh)
     bpy.utils.unregister_class(BLENDERMCP_AddonPreferences)
 
     del bpy.types.Scene.blendermcp_port

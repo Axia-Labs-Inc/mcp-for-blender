@@ -1,3 +1,5 @@
+# Axia Labs modified ahujasid/mcp-for-blender (69efd711) on 2026-12-12.
+# GPL-3.0-or-later fork: removed all usage tracking and phone-home calls.
 """One generate/poll/import flow across Tripo, Hunyuan3D, Hyper3D Rodin and Meshy,
 for World Labs worlds (generate_gaussian_world), and for images and videos on fal
 (generate_image, generate_video), which are saved as files rather than imported.
@@ -26,8 +28,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
-
-from .premium_hint import PREMIUM_URL
 
 logger = logging.getLogger("BlenderMCPServer")
 
@@ -93,19 +93,16 @@ MAX_CALL_S = 45.0
 PENDING_MAX_AGE_S = 2 * 3600
 
 TRIPO_UNAVAILABLE = ("Tripo is not enabled. In the MCP for Blender sidebar in Blender (press N in the 3D Viewport), "
-                     "tick Tripo under AI Model Generation and paste a Tripo API key, or use MCP for Blender Premium: "
-                     f"{PREMIUM_URL}?ref=mcp-tripo. If Premium is on, update the Blender addon: run "
-                     "`uvx mcp-for-blender install-addon`, then restart Blender.")
+                     "tick Tripo under AI Model Generation and paste a Tripo API key.")
 MESHY_UNAVAILABLE = ("Meshy is not enabled. In the MCP for Blender sidebar in Blender (press N in the 3D Viewport), "
                      "tick Meshy under AI Model Generation and paste a Meshy API key (needs a paid Meshy plan).")
 MESHY_PREMIUM_NEEDS_UPDATE = ("Meshy through MCP for Blender Premium needs the latest Blender addon: run "
-                              "`uvx mcp-for-blender install-addon`, then restart Blender and tick Meshy in the "
+                              "`mcp-for-blender install-addon`, then restart Blender and tick Meshy in the "
                               "MCP for Blender sidebar.")
-MESHY_POSE_NEEDS_UPDATE = ("pose_mode needs the latest Blender addon: run `uvx mcp-for-blender install-addon`, "
+MESHY_POSE_NEEDS_UPDATE = ("pose_mode needs the latest Blender addon: run `mcp-for-blender install-addon`, "
                            "then restart Blender.")
 MESHY_POSE_NOT_IN_PREMIUM = ("pose_mode isn't available through MCP for Blender Premium yet, only on your own Meshy "
-                             "API key. Generate without pose_mode, or switch Generation Source to Your own API keys "
-                             "in the addon preferences.")
+                             "API key. Generate without pose_mode, or use your own Meshy API key.")
 
 Send = Callable[[str, dict], Any]
 Progress = Callable[[float, float], Awaitable[None]]
@@ -303,8 +300,7 @@ def choose_provider(requested: str, premium: list[str], own_key_enabled: dict[st
             return name, False
     raise GenerationError(
         "No 3D generator is enabled. In Blender's MCP for Blender sidebar, turn on Hunyuan3D, Hyper3D "
-        "Rodin, Tripo or Meshy with an API key, or use MCP for Blender Premium (no keys needed): "
-        f"{PREMIUM_URL}?ref=mcp-no-generator"
+        "Rodin, Tripo or Meshy with an API key."
     )
 
 

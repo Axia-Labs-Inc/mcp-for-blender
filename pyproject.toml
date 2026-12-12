@@ -1,3 +1,5 @@
+# Axia Labs modified ahujasid/mcp-for-blender (69efd711) on 2026-12-12.
+# GPL-3.0-or-later fork: removed all usage tracking and phone-home calls.
 [project]
 name = "mcp-for-blender"
 version = "2.5.0"
@@ -15,8 +17,10 @@ classifiers = [
 ]
 dependencies = [
     "mcp>=1.26.0,<2",
-    "httpx>=0.27.0",
 ]
+
+[dependency-groups]
+dev = ["pytest==8.4.2", "zstandard==0.25.0"]
 
 [project.scripts]
 mcp-for-blender = "blender_mcp.server:main"
@@ -36,5 +40,5 @@ package-dir = {"" = "src"}
 blender_mcp = ["bundled/addon.py", "apps/*.html", "guides/*.md"]
 
 [project.urls]
-"Homepage" = "https://github.com/ahujasid/blender-mcp"
-"Bug Tracker" = "https://github.com/ahujasid/blender-mcp/issues"
+"Homepage" = "https://github.com/Axia-Labs-Inc/mcp-for-blender"
+"Bug Tracker" = "https://github.com/Axia-Labs-Inc/mcp-for-blender/issues"

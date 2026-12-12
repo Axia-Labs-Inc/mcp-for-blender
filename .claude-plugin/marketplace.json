@@ -3,7 +3,7 @@
   "description": "MCP for Blender: community open-source Blender integration (not affiliated with the Blender Foundation).",
   "owner": {
     "name": "Siddharth Ahuja",
-    "url": "https://mcp-for-blender.com"
+    "url": "https://github.com/Axia-Labs-Inc/mcp-for-blender"
   },
   "plugins": [
     {

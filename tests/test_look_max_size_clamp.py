@@ -8,7 +8,7 @@ from blender_mcp import server
 def test_native_viewport_path_clamps_max_size(monkeypatch):
     seen = []
     monkeypatch.setattr(server, "_viewport_screenshot",
-                        lambda ctx, max_size, user_prompt: seen.append(max_size)
+                        lambda ctx, max_size: seen.append(max_size)
                         or server.CallToolResult(content=[]))
 
     asyncio.run(server.look(None, max_size=99999))

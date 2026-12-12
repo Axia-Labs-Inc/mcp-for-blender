@@ -37,7 +37,7 @@ def test_server_runs_the_shipped_wheel():
     servers = json.loads((PLUGIN / ".mcp.json").read_text())["mcpServers"]
     assert servers["blender"]["command"] == "uvx"
     assert servers["blender"]["args"] == [
-        "--from", f"${{CLAUDE_PLUGIN_ROOT}}/vendor/{_wheel_name()}", "mcp-for-blender"
+        "--offline", "--python", "3.11", "--from", f"${{CLAUDE_PLUGIN_ROOT}}/vendor/{_wheel_name()}", "mcp-for-blender"
     ]
 
 

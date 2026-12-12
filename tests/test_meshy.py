@@ -288,11 +288,6 @@ def test_meshy_premium_off_until_ticked(monkeypatch):
     assert "meshy" in addon.premium_enabled_generators()
 
 
-def test_premium_activation_ticks_meshy(monkeypatch):
-    addon, _bpy, _scene = _load_addon(monkeypatch)
-    assert addon.PREMIUM_INTEGRATIONS["meshy"] == ("Meshy", "blendermcp_use_meshy")
-
-
 # ------------------------------------------------------------------ create
 
 def test_meshy_text_job_starts_a_preview_with_real_world_scale(monkeypatch):

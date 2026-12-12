@@ -17,8 +17,6 @@ class FakeBlender:
         self.error = error
 
     def send_command(self, command, params=None, read_only=False):
-        if command == "get_telemetry_consent":
-            return {"consent": False}
         self.sent.append((command, params))
         if self.error:
             raise Exception(f"Communication error with Blender: {self.error}")

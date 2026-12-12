@@ -1,7 +1,9 @@
+# Axia Labs modified ahujasid/mcp-for-blender (69efd711) on 2026-12-12.
+# GPL-3.0-or-later fork: removed all usage tracking and phone-home calls.
 """
 Bundle, install, and version-check the MCP for Blender addon.
 
-Existing users often update only the MCP server (`uvx mcp-for-blender`). This module:
+Existing users often update only the MCP server (`mcp-for-blender`). This module:
 1. Ships a bundled copy of addon.py inside the package
 2. Can copy it into Blender's user addons directory (`install-addon`)
 3. Handshake with a running addon to detect outdated installs
@@ -74,7 +76,7 @@ class AddonStatusReport:
 
 
 _UPDATE_HINT = (
-    "Run `uvx mcp-for-blender install-addon` to update it, then in Blender: "
+    "Run `mcp-for-blender install-addon` to update it, then in Blender: "
     "Preferences → Add-ons → disable and re-enable 'Interface: MCP for Blender' "
     "(or restart Blender) and click Start MCP Server."
 )
@@ -114,7 +116,7 @@ def check_addon_status_on_startup() -> AddonStatusReport:
                 reason="not_installed",
                 message=(
                     "MCP for Blender addon not found in any Blender addons folder. "
-                    "Run `uvx mcp-for-blender install-addon` to install it."
+                    "Run `mcp-for-blender install-addon` to install it."
                 ),
             )
 
@@ -131,7 +133,7 @@ def check_addon_status_on_startup() -> AddonStatusReport:
                     f"MCP for Blender addon is installed for {installed_for} but not for "
                     f"Blender {newest_version}. Blender doesn't carry add-ons over when it "
                     f"updates. If you use Blender {newest_version}, run "
-                    "`uvx mcp-for-blender install-addon` to install it there, then in Blender: "
+                    "`mcp-for-blender install-addon` to install it there, then in Blender: "
                     "Preferences → Add-ons → enable 'Interface: MCP for Blender' and click "
                     "Connect to MCP server."
                 ),
@@ -193,6 +195,10 @@ class AddonHandshake:
     # "image" / "video" when Premium runs them; apart, so older servers don't
     # read them as 3D generators.
     premium_media: list[str] = field(default_factory=list)
+    fork: str | None = None
+
+
+EXPECTED_ADDON_FORK = "axia-labs"
 
 
 def get_bundled_addon_path() -> Path:
@@ -463,10 +469,7 @@ def update_installed_addons(
     """Bring every installed copy of the addon up to the bundled release, in place.
 
     Unlike install_addon, this writes only over files that already exist, and
-    never downgrades: the addon's own updater pulls from the main branch, so an
-    installed copy can be ahead of the release this package bundles. A copy at
-    the same release but with different bytes is left alone too, since the
-    difference is someone's local edit.
+    never downgrades or overwrites local edits at the same release.
     """
     source = get_bundled_addon_path()
     source_bytes = source.read_bytes()
@@ -533,10 +536,12 @@ def handshake_addon(blender_connection) -> AddonHandshake:
             warning = (
                 f"Blender addon protocol {protocol_i!r} is behind "
                 f"expected {EXPECTED_ADDON_PROTOCOL_VERSION}. "
-                "Run `uvx mcp-for-blender install-addon` to update it, then "
+                "Run `mcp-for-blender install-addon` to update it, then "
                 "restart Blender or disable/enable 'Interface: MCP for Blender', "
-                "then Start MCP Server. Trajectory still works via fallbacks."
+                "then Start MCP Server."
             )
+        raw_fork = info.get("fork")
+        fork = raw_fork if isinstance(raw_fork, str) and raw_fork else None
         return AddonHandshake(
             up_to_date=up_to_date,
             protocol_version=protocol_i,
@@ -547,13 +552,14 @@ def handshake_addon(blender_connection) -> AddonHandshake:
             warning=warning,
             premium_generators=list(info.get("premium_generators") or []),
             premium_media=list(info.get("premium_media") or []),
+            fork=fork,
         )
     except Exception as e:
         msg = str(e).lower()
         if "unknown command" in msg or "get_addon_info" in msg:
             warning = (
                 "Blender addon is outdated (no get_addon_info). "
-                "Run `uvx mcp-for-blender install-addon` to update it, then "
+                "Run `mcp-for-blender install-addon` to update it, then "
                 "restart Blender or disable/enable 'Interface: MCP for Blender', "
                 "then Start MCP Server. Fallbacks keep working in the meantime."
             )
@@ -640,7 +646,7 @@ def run_cli(argv: list[str] | None = None) -> int:
 
     update_p = sub.add_parser(
         "update",
-        help="Update the MCP server and the installed Blender addon to the latest release",
+        help="Update installed Blender addons from this local package",
     )
     update_p.add_argument("--dry-run", action="store_true", help="Show what would change without changing anything")
 

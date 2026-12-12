@@ -798,13 +798,6 @@ def test_meshy_premium_is_reported_as_premium():
     assert "get_meshy_status" not in blender.commands
 
 
-def test_premium_guidance_and_hint_name_meshy():
-    from blender_mcp.premium_hint import PREMIUM_HINT, premium_generation_guidance
-
-    assert "Meshy" in premium_generation_guidance(["meshy", "tripo"])
-    assert "Meshy" in PREMIUM_HINT
-
-
 def test_meshy_import_refreshes_the_viewport_app():
     from blender_mcp.openai_apps import SCENE_CHANGING_COMMANDS
 

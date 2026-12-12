@@ -2,27 +2,7 @@
 import types
 
 from blender_mcp import server
-from blender_mcp.premium_hint import premium_generation_guidance
 from test_sketchfab_status import _load_addon
-
-
-def test_no_guidance_without_premium_generators():
-    assert premium_generation_guidance([]) == ""
-    assert premium_generation_guidance(None) == ""
-    assert premium_generation_guidance(["unknown"]) == ""
-
-
-def test_guidance_talks_in_credits():
-    text = premium_generation_guidance(["tripo", "video"])
-    assert "credits" in text and "monthly generation" not in text
-    assert "135, 180 or 290" in text
-
-
-def test_guidance_names_only_the_enabled_generators():
-    text = premium_generation_guidance(["tripo", "hunyuan3d"])
-    assert "Tripo" in text and "Hunyuan3D" in text
-    assert "generate_3d" in text
-    assert "hyper3d" not in text.lower()
 
 
 class _Blender:
@@ -91,13 +71,12 @@ def test_addon_status_is_one_credit_balance(monkeypatch):
     assert addon.premium_short_status() == "Premium: no plan or credits"
 
 
-def test_addon_reads_costs_and_packs_from_status(monkeypatch):
+def test_addon_reads_costs_from_status(monkeypatch):
     addon = _load_addon(monkeypatch, _scene())
     addon._premium_catalog.clear()
-    assert addon.premium_costs("tripo") == "" and addon.premium_credit_offer() is None
+    assert addon.premium_costs("tripo") == ""
     assert addon.premium_cost_label("tripo") == "Runs through Premium"
-    addon._premium_remember_usage({"usage": PRO, "credit_offer": {
-        "price_cents": 55, "min": 10, "max": 1000, "suggested": [5, 25, 100, 300]}, "models": [
+    addon._premium_remember_usage({"usage": PRO, "models": [
         {"operation": "generate", "model": "tripo", "quality": "standard", "credits": 20},
         {"operation": "generate", "model": "tripo", "quality": "high", "credits": 110},
         {"operation": "generate", "model": "rodin", "quality": "high", "credits": 40},
@@ -111,21 +90,3 @@ def test_addon_reads_costs_and_packs_from_status(monkeypatch):
     assert addon.premium_costs("hunyuan") == "20 credits (30 from an image), high quality 40"
     assert addon.premium_cost_label("rodin") == "Premium: 40 credits"
     assert addon.premium_video_credits()["768p"] == 7
-    # An amount outside the limits isn't offered.
-    assert addon.premium_credit_offer() == {"price_cents": 55, "min": 10, "max": 1000, "suggested": [25, 100, 300]}
-    addon._premium_remember_usage({"credit_offer": None})
-    assert addon.premium_credit_offer() is None
-
-
-def test_buy_amounts_are_one_stable_list(monkeypatch):
-    # Blender keeps pointers into enum item strings, so the callback must hand
-    # back the same list until the offer changes, not a fresh one per hover.
-    addon = _load_addon(monkeypatch, _scene())
-    addon._premium_remember_usage({"credit_offer": {"price_cents": 2, "min": 500, "max": 50000,
-                                                    "suggested": [500, 1000, 2500]}})
-    first = addon._premium_amount_items(None, None)
-    assert [label for _id, label, _d in first] == ["500", "1,000", "2,500", "Other"]
-    assert addon._premium_amount_items(None, None) is first
-    addon._premium_remember_usage({"credit_offer": {"price_cents": 2, "min": 500, "max": 50000,
-                                                    "suggested": [1000]}})
-    assert [i for i, _l, _d in addon._premium_amount_items(None, None)] == ["1000", "OTHER"]

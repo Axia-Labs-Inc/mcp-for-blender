@@ -89,21 +89,9 @@ def test_disabled_sketchfab_does_not_report_a_saved_key_as_ready(monkeypatch):
     assert command == {"status": "error", "message": "Unknown command type: search_sketchfab_models"}
 
 
-def test_enabled_sketchfab_reports_a_valid_key_as_ready(monkeypatch):
+def test_enabled_sketchfab_reports_local_key_without_querying_account(monkeypatch):
     addon = _load_addon(monkeypatch, _scene(sketchfab_enabled=True))
     server = addon.BlenderMCPServer()
     monkeypatch.setattr(server, "_get_sketchfab_api_key", lambda: "saved-key")
 
-    class Response:
-        status_code = 200
-
-        @staticmethod
-        def json():
-            return {"username": "artist"}
-
-    monkeypatch.setattr(addon.requests, "get", lambda *_args, **_kwargs: Response(), raising=False)
-
-    assert server.get_sketchfab_status() == {
-        "enabled": True,
-        "message": "Sketchfab integration is enabled and ready to use. Logged in as: artist",
-    }
+    assert server.get_sketchfab_status()["enabled"] is True

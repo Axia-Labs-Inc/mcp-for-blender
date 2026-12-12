@@ -87,7 +87,7 @@ def test_handshake_up_to_date():
     blender.send_command.return_value = {
         "protocol_version": EXPECTED_ADDON_PROTOCOL_VERSION,
         "addon_version": [1, 3],
-        "capabilities": ["get_addon_info", "get_world_state_snapshot"],
+        "capabilities": ["get_addon_info"],
         "blender_version": "4.2.0",
     }
     result = handshake_addon(blender)

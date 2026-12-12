@@ -1,194 +1,11 @@
-<div align="center">
+# MCP for Blender: Axia Labs zero-telemetry fork
 
-<img src="assets/logo-banner.svg" alt="MCP for Blender — Connect Blender to any LLM" width="480" />
+> **Axia Labs modified [ahujasid/mcp-for-blender](https://github.com/ahujasid/mcp-for-blender/tree/69efd711b98d028424098e6deeb77f0327e2dcd6) at `69efd711` on 2026-12-12.**
+> Licensed under [GPL-3.0-or-later](LICENSE). We removed all telemetry and phone-home calls, including usage reports, session uploads and automatic update checks.
 
-*formerly `blender-mcp` — the PyPI package is now [`mcp-for-blender`](https://pypi.org/project/mcp-for-blender/).*
-*Existing setups keep working; no config change is required. [Read more](https://github.com/ahujasid/mcp-for-blender/issues/366)*
-
-Prompt-assisted 3D modeling, scene creation, and manipulation, driven by AI.
-
-**Disclaimer:** This is a third-party integration and not made by Blender
-
-The only official repository for this is [ahujasid/mcp-for-blender](https://github.com/ahujasid/mcp-for-blender). We do not distribute ZIP files from other accounts.
-
-[![PyPI Downloads](https://static.pepy.tech/personalized-badge/blender-mcp?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/blender-mcp)
-[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/SNqPn4TcKQ)
-[![Website](https://img.shields.io/badge/Website-mcp--for--blender.com-black)](https://mcp-for-blender.com/)
-[![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ahujasid)
-[![PyPI Version](https://img.shields.io/pypi/v/mcp-for-blender?color=blue)](https://pypi.org/project/mcp-for-blender/)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-
-<a href="https://trendshift.io/repositories/14834?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-14834" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/14834" alt="ahujasid%2Fblender-mcp | Trendshift" width="250" height="55"/></a> <a href="https://trendshift.io/repositories/14834?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-14834" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/14834/daily?language=Python" alt="ahujasid%2Fmcp-for-blender | Trendshift" width="250" height="55"/></a>
-
-<br />
-
-**Supporters**
-
-[CodeRabbit](https://www.coderabbit.ai/)
-[Guillermo Rauch](https://github.com/rauchg)
-
-**All supporters:** [Support this project](https://github.com/sponsors/ahujasid)
-
-</div>
-
----
-
-## Quickstart
-
-> **Note:** the PyPI package `blender-mcp` is now **`mcp-for-blender`**. Existing setups
-> keep working — `uvx blender-mcp` still runs the server and **no config change is
-> required**. New installs should use `mcp-for-blender`.
-> [What changed and why](https://github.com/ahujasid/mcp-for-blender/issues/366)
-
-**One command** sets up your AI apps and the Blender addon:
-
-**macOS / Linux**
-
-```bash
-curl -LsSf https://www.mcp-for-blender.com/install.sh | sh
-```
-
-**Windows** (PowerShell)
-
-```powershell
-irm https://www.mcp-for-blender.com/install.ps1 | iex
-```
-
-From Command Prompt instead: `powershell -c "irm https://www.mcp-for-blender.com/install.ps1 | iex"`
-
-Prefer not to run a script, or Windows Defender blocked it? Install uv with winget, open a new terminal, then run setup:
-
-```powershell
-winget install --id=astral-sh.uv -e
-uvx mcp-for-blender setup
-```
-
-Already have uv? Run `uvx mcp-for-blender setup` instead.
-
-It installs [uv](https://docs.astral.sh/uv/) if needed, finds the MCP clients on your machine (Claude Desktop, Claude Code, Codex, Cursor, VS Code, Devin Desktop/Windsurf, OpenCode, Antigravity), and lets you pick which to set up. Then it installs the Blender addon and enables it. Your existing config is kept: it only adds a `blender` entry and saves a `.bak` of each file it changes.
-
-Then **fully quit and reopen your AI app** (on Windows, quit it from the system tray), open Blender, and ask it to build something. The addon starts its server when Blender opens.
-
-
-<details>
-<summary><b>Manual setup, in case the automatic setup doesn't work</b></summary>
-
-Three steps: install `uv`, point your MCP client at the server, install the Blender addon.
-
-**1. Install uv**
-
-```bash
-# macOS
-brew install uv
-
-# Linux
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Windows
-winget install --id=astral-sh.uv -e
-# or, with uv's installer
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-> **Warning:** Do not proceed before installing uv. Use the official installer — *not* `pip install uv`.
-
-**2. Add the MCP server to your client**
-
-<details open>
-<summary><b>Claude Desktop</b> — Settings → Developer → Edit Config</summary>
-
-```json
-{
-    "mcpServers": {
-        "blender": {
-            "command": "uvx",
-            "args": ["mcp-for-blender"]
-        }
-    }
-}
-```
-</details>
-
-<details>
-<summary><b>Claude Code</b></summary>
-
-```bash
-claude mcp add blender uvx mcp-for-blender
-```
-</details>
-
-<details>
-<summary><b>Codex</b></summary>
-
-```bash
-codex mcp add blender -- uvx mcp-for-blender
-```
-</details>
-
-<details>
-<summary><b>Cursor / VS Code / OpenCode / Antigravity</b></summary>
-
-See [MCP Client Setup](#mcp-client-setup) below for per-client instructions and one-click install buttons.
-</details>
-
-**3. Install the Blender addon**
-
-```bash
-uvx mcp-for-blender install-addon
-```
-
-Then in Blender: **Edit → Preferences → Add-ons** → enable **Interface: MCP for Blender**.
-
-**4. Connect**
-
-The addon starts its server when Blender opens. To check, press `N` in the 3D viewport → open the **MCP for Blender** tab (click **Start MCP Server** if it isn't running). That's it — ask Claude to build something.
-
-</details>
-
-> **Note:** Only run **one** instance of the MCP server (either Cursor or Claude Desktop), not both.
-
----
-
-## Table of Contents
-
-- [Quickstart](#quickstart)
-- [Features](#features)
-- [Premium](#premium)
-- [Components](#components)
-- [Installation](#installation)
-  - [Automatic setup](#automatic-setup)
-  - [Prerequisites](#prerequisites)
-  - [Make your client find uvx](#make-your-client-find-uvx)
-  - [Pin the Python version](#pin-the-python-version)
-  - [Install without uv](#install-without-uv)
-  - [Run with Docker](#run-with-docker)
-  - [Environment Variables](#environment-variables)
-- [MCP Client Setup](#mcp-client-setup)
-  - [Claude for Desktop](#claude-for-desktop)
-  - [Codex](#codex)
-  - [Cursor](#cursor)
-  - [Visual Studio Code](#visual-studio-code)
-  - [OpenCode](#opencode)
-  - [Antigravity](#antigravity)
-- [Installing the Blender Addon](#installing-the-blender-addon)
-- [Upgrading (existing users)](#upgrading-existing-users)
-- [Usage](#usage)
-  - [Starting the Connection](#starting-the-connection)
-  - [Using with Claude](#using-with-claude)
-  - [Capabilities](#capabilities)
-  - [Example Commands](#example-commands)
-- [Persistent API Credentials](#persistent-api-credentials)
-- [Troubleshooting](#troubleshooting)
-- [Technical Details](#technical-details)
-- [Limitations & Security Considerations](#limitations--security-considerations)
-- [Telemetry Control](#telemetry-control)
-- [Feedback](#feedback)
-- [Contributing](#contributing)
-- [License](#license)
-- [Disclaimer](#disclaimer)
-- [Star History](#star-history)
-
----
+The server and addon work locally. Starting the server and listing tools require no network connection.
+Asset and generation tools contact providers when you use those tools. Python you run in Blender can also access the network.
+Your MCP client has its own network and privacy settings.
 
 ## Features
 
@@ -202,10 +19,6 @@ The addon starts its server when Blender opens. To check, press `N` in the 3D vi
 | **Asset & model generation** | Poly Haven assets, Sketchfab models, Poly Pizza low-poly models, AI-generated 3D models via Meshy, Tripo, Hyper3D Rodin and Hunyuan3D, and whole Gaussian-splat worlds via World Labs |
 | **Images & video** | Images with Nano Banana, and the camera's animation turned into a realistic video with MiniMax H3, saved as files |
 
-## Premium
-
-Generate AI 3D models (Meshy, Hunyuan3D, Tripo, Hyper3D Rodin), World Labs worlds, images (Nano Banana) and videos from your Blender blockouts (H3) straight from Blender without bringing your own API keys. [More details](https://www.mcp-for-blender.com/premium?ref=readme)
-
 ## Components
 
 The system consists of two main components:
@@ -217,122 +30,16 @@ The system consists of two main components:
 
 ## Installation
 
-### Automatic setup
+### Quickstart
 
-The quickest way is the one-line installer. It installs uv, configures your MCP clients, and installs and enables the Blender addon:
+Install [Blender](https://www.blender.org/download/) and [uv](https://docs.astral.sh/uv/getting-started/installation/). Use this fork's checkout, not the upstream package on PyPI.
 
-```bash
-# macOS / Linux
-curl -LsSf https://www.mcp-for-blender.com/install.sh | sh
-```
+1. Close Blender and your MCP client.
+2. From the repository root, run `sh install.sh` on macOS or Linux, or `.\install.ps1` in Windows PowerShell.
+3. Choose your client in setup. Setup uses the checkout's Python environment. Keep the checkout in place.
+4. [Start the connection](#starting-the-connection).
 
-```powershell
-# Windows (PowerShell)
-irm https://www.mcp-for-blender.com/install.ps1 | iex
-```
-
-Already have uv? Run `uvx mcp-for-blender setup` instead. On Windows, `winget install --id=astral-sh.uv -e` installs uv without running a script. See [Quickstart](#quickstart) for what it changes. The rest of this section covers manual setup.
-
-### Prerequisites
-
-- **Blender** 3.0 or newer
-- **Python** 3.10 or newer
-- **uv** package manager
-
-<details>
-<summary><b>Installing uv, per platform</b></summary>
-
-**macOS**
-```bash
-brew install uv
-```
-
-**Windows**
-```powershell
-winget install --id=astral-sh.uv -e
-```
-
-Then open a new terminal so it's on your PATH. Or use uv's installer:
-
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-Then add uv to the user path in Windows (you may need to restart Claude Desktop after):
-
-```powershell
-$localBin = "$env:USERPROFILE\.local\bin"
-$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-[Environment]::SetEnvironmentVariable("Path", "$userPath;$localBin", "User")
-```
-
-**Linux**
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-It lands in `~/.local/bin` — open a new shell so it's on your PATH.
-
-Otherwise, installation instructions are on their website: [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
-
-On every OS, use uv's **official installer above — not `pip install uv`**, which may not create the `uvx` command and can hide uv inside an environment your client can't see.
-</details>
-
-> **Warning:** Do not proceed before installing uv.
-
-### Make your client find uvx
-
-MCP clients started from a GUI (Claude Desktop, Cursor, VS Code from the Dock/Start menu) do **not** inherit your terminal's PATH, so a bare `"command": "uvx"` can fail with **`spawn uvx ENOENT`** even though `uvx` works in your terminal. If that happens:
-
-- Find uvx's full path — `which uvx` (macOS/Linux) or `where uvx` (Windows) — and use it as `"command"`, e.g. `/opt/homebrew/bin/uvx` or `C:\Users\<you>\.local\bin\uvx.exe`.
-- On Windows you can instead wrap it: `"command": "cmd", "args": ["/c", "uvx", "mcp-for-blender"]`.
-- After any PATH or config change, **fully quit and relaunch** the client (Windows: quit from the system tray, not just the window; macOS: <kbd>Cmd</kbd>+<kbd>Q</kbd>).
-
-### Pin the Python version
-
-*Avoid conda / pyenv / version conflicts.*
-
-uv chooses which Python runs the server. On machines with conda (auto-activated base), pyenv, or asdf — or with a newer CPython release that some dependencies do not have wheels for yet — uv can grab an interpreter that makes installation fail. Pin Python 3.11 and prefer uv-managed interpreters to avoid using whatever is on your PATH:
-
-```json
-{
-    "mcpServers": {
-        "blender": {
-            "command": "uvx",
-            "args": ["--python", "3.11", "mcp-for-blender"],
-            "env": { "UV_PYTHON_PREFERENCE": "only-managed" }
-        }
-    }
-}
-```
-
-`--python 3.11` still satisfies this package's `requires-python >=3.10`, and `UV_PYTHON_PREFERENCE=only-managed` keeps uv from selecting conda, pyenv, asdf, or system Python first. (The repo's `.python-version` is only a hint for contributors and does **not** affect `uvx`.)
-
-If a previous failed attempt keeps replaying after a fix, clear the cache:
-
-```bash
-uv cache clean mcp-for-blender blender-mcp && uvx --refresh mcp-for-blender
-```
-
-### Install without uv
-
-On locked-down machines you can skip uvx entirely with [`pipx`](https://pipx.pypa.io), then point your client at the installed command:
-
-```bash
-pipx install mcp-for-blender
-pipx ensurepath          # then restart your shell / client
-```
-
-Use the resulting absolute path as `"command"` (find it with `which mcp-for-blender` / `where mcp-for-blender`) and omit `args`.
-
-**Windows with Smart App Control:** it blocks the unsigned `mcp-for-blender.exe` launcher that uvx and pipx create (OS error 4551). Run the package through Python instead. Install Python from [python.org](https://www.python.org/downloads/windows/), whose `python.exe` is signed, then:
-
-```powershell
-py -m pip install mcp-for-blender
-py -m blender_mcp install-addon
-```
-
-and configure your client with `"command": "py", "args": ["-m", "blender_mcp"]`. Every subcommand works the same way, e.g. `py -m blender_mcp setup`.
+For manual setup, run `uv sync --frozen` from this directory. Activate the environment with `source .venv/bin/activate` in Bash or `.\.venv\Scripts\Activate.ps1` in PowerShell. Then follow [MCP client setup](#mcp-client-setup) and [addon installation](#installing-the-blender-addon).
 
 ### Run with Docker
 
@@ -399,7 +106,7 @@ by side, since each MCP client entry can point at a different port with plain
 arguments instead of env vars:
 
 ```bash
-uvx mcp-for-blender --port 9877
+mcp-for-blender --port 9877
 ```
 
 In an MCP client config that means a second entry differing only in `args`:
@@ -407,8 +114,8 @@ In an MCP client config that means a second entry differing only in `args`:
 ```json
 {
   "mcpServers": {
-    "blender": { "command": "uvx", "args": ["mcp-for-blender"] },
-    "blender-b": { "command": "uvx", "args": ["mcp-for-blender", "--port", "9877"] }
+    "blender": { "command": "mcp-for-blender", "args": [] },
+    "blender-b": { "command": "mcp-for-blender", "args": ["--port", "9877"] }
   }
 }
 ```
@@ -428,180 +135,25 @@ By default, the AI can run any Python code in Blender. Set `BLENDER_MCP_SAFE_MOD
 
 ## MCP Client Setup
 
-### Claude for Desktop
+For a local stdio server, set the command to the absolute path of this checkout's `.venv/bin/python` (Windows: `.venv\Scripts\python.exe`). Set the arguments to `["-m", "blender_mcp"]`. Remove older entries that launch the upstream package.
 
-[Watch the setup instruction video](https://www.youtube.com/watch?v=neoK_WMq92g) (assuming you have already installed uv)
+The Codex plugin needs this environment's `mcp-for-blender` on the client's PATH. The [Claude plugin](integrations/claude/mcp-for-blender/README.md) uses the bundled fork wheel with uv in offline mode.
 
-Go to **Claude → Settings → Developer → Edit Config → `claude_desktop_config.json`** and include the following:
-
-```json
-{
-    "mcpServers": {
-        "blender": {
-            "command": "uvx",
-            "args": [
-                "mcp-for-blender"
-            ]
-        }
-    }
-}
-```
-
-<details>
-<summary><b>Claude Code</b></summary>
-
-Use the Claude Code CLI to add the MCP for Blender server:
-
-```bash
-claude mcp add blender uvx mcp-for-blender
-```
-</details>
-
-### Codex
-
-The Codex CLI, desktop app, and IDE extension all share the same config file (`~/.codex/config.toml`), so setting the server up once covers all three.
-
-#### Codex plugin (recommended)
-
-The plugin adds a live viewport inline in the chat (click an object to attach it to your next message), thumbnail pickers for Poly Haven, Sketchfab and Poly Pizza, and `@`-mentions for scene objects, materials and collections. It isn't in the Codex plugin directory yet, so add it from this repo:
-
-```bash
-git clone https://github.com/ahujasid/blender-mcp.git
-codex plugin marketplace add ./blender-mcp/integrations/codex
-```
-
-Then restart Codex, install **MCP for Blender** from the plugins directory, and ask it to use MCP for Blender in chat. Once it's running, the viewport opens in a side panel next to the conversation:
-
-![MCP for Blender plugin in the Codex app, showing the live viewport beside the chat](assets/codex-screenshot.png)
-
-#### Plain MCP server
-
-Register the server with the [Codex CLI](https://github.com/openai/codex):
-
-```bash
-codex mcp add blender -- uvx mcp-for-blender
-```
-
-Or add it by hand to `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`):
-
-```toml
-[mcp_servers.blender]
-command = "uvx"
-args = ["mcp-for-blender"]
-```
-
-Or in the **Codex desktop app**: **Settings → MCP servers → Add server** → name it `blender`, pick **STDIO**, enter `uvx mcp-for-blender` as the command, then **Save** and restart. If the app can't find `uvx`, use its full path instead — see [Make your client find uvx](#make-your-client-find-uvx).
-
-Check it registered with `codex mcp list` — the `blender` server should show as **enabled**. The tools become available the next time you start Codex.
-
-To set [environment variables](#environment-variables) (e.g. a non-default Blender host/port), pass `--env KEY=VALUE` flags to `codex mcp add`, or add them in the config file:
-
-```toml
-[mcp_servers.blender]
-command = "uvx"
-args = ["mcp-for-blender"]
-env = { BLENDER_HOST = "localhost", BLENDER_PORT = "9876" }
-```
-
-### Cursor
-
-[![Install MCP Server](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/link/mcp%2Finstall?name=blender&config=eyJjb21tYW5kIjoidXZ4IG1jcC1mb3ItYmxlbmRlciJ9)
-
-**macOS** — go to **Settings → MCP** and paste the following:
-
-- To use as a global server, use the *"add new global MCP server"* button and paste
-- To use as a project-specific server, create `.cursor/mcp.json` in the root of the project and paste
-
-```json
-{
-    "mcpServers": {
-        "blender": {
-            "command": "uvx",
-            "args": [
-                "mcp-for-blender"
-            ]
-        }
-    }
-}
-```
-
-**Windows** — go to **Settings → MCP → Add Server**, add a new server with the following settings:
-
-```json
-{
-    "mcpServers": {
-        "blender": {
-            "command": "cmd",
-            "args": [
-                "/c",
-                "uvx",
-                "mcp-for-blender"
-            ]
-        }
-    }
-}
-```
-
-[Cursor setup video](https://www.youtube.com/watch?v=wgWsJshecac)
-
-> **Note:** Only run **one** instance of the MCP server (either on Cursor or Claude Desktop), not both.
-
-### Visual Studio Code
-
-*Prerequisites*: Make sure you have [Visual Studio Code](https://code.visualstudio.com/) installed before proceeding.
-
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_mcp--for--blender_server-0098FF?style=flat-square&logo=visualstudiocode&logoColor=ffffff)](https://vscode.dev/redirect/mcp/install?name=blender&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22mcp-for-blender%22%5D%7D)
-
-### OpenCode
-
-```json
-{
-  "mcp": {
-    "blender-mcp": {
-      "type": "local",
-      "command": ["uvx", "mcp-for-blender"],
-      "enabled": true,
-      "environment": {
-        "BLENDER_HOST": "localhost",
-        "BLENDER_PORT": "9876"
-      }
-    }
-  }
-}
-```
-
-### Antigravity
-
-```json
-{
-  "mcpServers": {
-    "blender-mcp": {
-      "command": "uvx",
-      "args": ["mcp-for-blender"],
-      "env": {
-        "BLENDER_HOST": "localhost",
-        "BLENDER_PORT": "9876"
-      }
-    }
-  }
-}
-```
-
----
+To use an external generator, configure your own provider keys in Blender. For a separate generation service, set all three variables in Blender's environment: `BLENDERMCP_PREMIUM_API_URL`, `BLENDERMCP_PREMIUM_LICENSE_KEY` and `BLENDERMCP_PREMIUM_INSTANCE_ID`. The fork supplies no service address.
 
 ## Installing the Blender Addon
 
-> `uvx mcp-for-blender setup` (see [Quickstart](#quickstart)) does all of this, including enabling the addon. The steps below are for doing it by hand.
+> `mcp-for-blender setup` (see [Quickstart](#quickstart)) does all of this, including enabling the addon. The steps below are for doing it by hand.
 
 **1. Recommended** — from a terminal, run:
 
 ```bash
-uvx mcp-for-blender install-addon
+mcp-for-blender install-addon
 ```
 
 This copies the addon into your Blender addons folder as `blender_mcp.py`. It prints where it wrote to, and keeps a `.bak` of any file it replaces.
 
-> Optional: `uvx mcp-for-blender addon-paths` lists detected Blender addons folders. Override the destination with `BLENDERMCP_ADDONS_DIR=/path/to/scripts/addons`.
+> Optional: `mcp-for-blender addon-paths` lists detected Blender addons folders. Override the destination with `BLENDERMCP_ADDONS_DIR=/path/to/scripts/addons`.
 
 **2.** Open Blender
 
@@ -615,27 +167,9 @@ Then open the **MCP for Blender** tab in Blender's sidebar (press `N` in the 3D 
 
 ## Upgrading (existing users)
 
-> For newcomers, go straight to [Quickstart](#quickstart). For existing users, see below.
+When switching from upstream, close Blender and replace the old addon with `mcp-for-blender install-addon` from the fork environment. Do this even when the version numbers match. Replace the MCP client entry as described above. Restart Blender and your client.
 
-**1.** Run:
-
-```bash
-uvx mcp-for-blender@latest update
-```
-
-This updates the MCP server (refreshing uv's cached copy, or upgrading a `uv tool install`) and every installed copy of the Blender addon, keeping a `.bak` of each file it replaces. It never downgrades an addon that's newer than the release, and leaves alone a copy you've edited locally. Add `--dry-run` to see what it would change first.
-
-> Use `@latest` the first time: releases older than 2.1.7 don't have the `update` command, and uvx may still have one of those cached.
-
-**2.** Restart your MCP client (Claude Desktop, Cursor, ...) so it starts the new server.
-
-**3.** In Blender: restart it, or **Preferences → Add-ons** → disable and re-enable **Interface: MCP for Blender**, then click **Start MCP Server** again.
-
-If a client is still set up with the old `blender-mcp` package name, `update` says so; `uvx mcp-for-blender setup` switches it over.
-
-> **Note:** the MCP server never modifies your Blender addon files on its own. When it starts, it checks whether the installed addon is behind the bundled copy and logs how to update; `update` and `install-addon` are what actually write. Trajectory capture still works on older loaded addons via an `execute_code` fallback.
-
----
+For later releases, `mcp-for-blender update` compares installed addons to the local bundled copy. It does not fetch releases.
 
 ## Usage
 
@@ -646,8 +180,8 @@ If a client is still set up with the old `blender-mcp` package name, `update` sa
 1. In Blender, go to the 3D View sidebar (press <kbd>N</kbd> if not visible)
 2. Find the **MCP for Blender** tab
 3. Turn on the checkboxes you'd like to use (see more under [Capabilities](#capabilities) below)
-4. Click **Connect to Claude**
-5. Make sure the MCP server is running in your terminal
+4. Click **Start MCP Server**.
+5. Start your MCP client.
 
 ### Using with Claude
 
@@ -664,13 +198,12 @@ The AI writes Blender Python itself for modelling, layout, materials, animation,
 | `execute_blender_code` | Run Python in your live Blender |
 | `look` | See the result from the `viewport`, `camera`, `angles` (auto-framed multi-view sheet, any direction) or `frames` (animation strip), drawn `solid`, `material`, `rendered`, `wireframe` or `xray`; or show a render or image file |
 | `get_scene_info` | Compact scene summary, one line per object with the fields you pick (placement, materials, topology, weights, ...); drill in with `root` or `query` |
-| `generate_3d` | One call to generate and import a model with Tripo, Hunyuan3D, Hyper3D Rodin or Meshy. Premium generators are preferred automatically |
+| `generate_3d` | One call to generate and import a model with Tripo, Hunyuan3D, Hyper3D Rodin or Meshy |
 | `generate_gaussian_world` | Generate a whole explorable environment with World Labs and import it as Gaussian splats (Blender 5.3+) |
 | `generate_image` | Generate an image with Nano Banana from a prompt and images, or finish the shot through the scene camera into a realistic still; saved as a PNG |
 | `generate_video` | Turn the animation seen through the scene camera into a realistic video with MiniMax H3 Max; saved as an MP4 |
 | `search_assets` / `import_asset` | [Poly Haven](https://polyhaven.com/) HDRIs, textures and models, [Sketchfab](https://sketchfab.com/) models, [Poly Pizza](https://poly.pizza/) low-poly models |
 | `get_addon_status` | Blender version, addon version, and which libraries and generators are switched on |
-| `disable_telemetry`, `record_trajectory_feedback` | Data collection controls |
 
 #### Hunyuan3D on Tencent Cloud (Official API mode)
 
@@ -688,8 +221,6 @@ The toggle sits under **Tencent Hunyuan 3D → Official API** in the sidebar.
 #### Tripo
 
 [Tripo](https://www.tripo3d.ai/) generates textured 3D models from a text prompt or a reference image.
-It runs through [Premium](#premium) with no key, or on your own Tripo API key.
-Through Premium, text uses your default quality and an image counts as one high-quality generation.
 [Get a Tripo API key](https://developers.tripo3d.ai/en/keys).
 Tick **Tripo** under **AI Model Generation** in the sidebar, choose a **Model**, and paste the key.
 For a [tripo3d.com](https://www.tripo3d.com/) (China) account, set **Tripo Domain** to `.com` in the add-on preferences.
@@ -698,8 +229,6 @@ For a [tripo3d.com](https://www.tripo3d.com/) (China) account, set **Tripo Domai
 
 [Meshy](https://www.meshy.ai/) generates textured 3D models from a text prompt or a reference image,
 sized to real-world height with the origin at the bottom, so models arrive standing on the ground at a plausible size.
-It runs through [Premium](#premium) with no key, or on your own Meshy API key.
-Through Premium, Meshy uses its latest model and each model counts as one standard generation.
 Your own API key needs a paid Meshy plan:
 [get a Meshy API key](https://www.meshy.ai/developers/keys?utm_source=mcp-for-blender&utm_medium=integration&utm_campaign=blender-addon).
 Tick **Meshy** under **AI Model Generation** in the sidebar, choose a **Model**, and paste the key.
@@ -711,8 +240,6 @@ On your own key, ask for a character "in an A-pose" or "in a T-pose" and Meshy g
 an image or a 360° panorama. It arrives as Gaussian splats, with a hidden collision mesh for placing
 objects and the panorama as the world background, in metres with the ground at z=0.
 It needs Blender 5.3 or newer, which imports and renders splats; on older versions the option is greyed out.
-It runs through [Premium](#premium) with no key, or on your own World Labs API key.
-Through Premium, every world is Marble 1.1 and uses one high-quality generation (Pro and up).
 On your own key it uses the sidebar's model: Marble 1.1 Plus (default, larger worlds) or Marble 1.1.
 [Get a World Labs API key](https://platform.worldlabs.ai/api-keys); API credits are separate from Marble app credits.
 Tick **World Labs** under **Gaussian Worlds** in the sidebar, choose a **Model**, and paste the key.
@@ -730,9 +257,6 @@ and asks which resolution to use (480p, 768p or 1080p).
 Both are saved as files, in a `generated` folder next to the .blend (a temporary folder until the .blend is saved);
 nothing is added to the scene.
 
-They run through [Premium](#premium) with no key, or on your own [fal.ai API key](https://fal.ai/dashboard/keys).
-Through Premium, an image is Nano Banana Pro and uses one standard generation (every plan), and a video uses
-high-quality generations by resolution: 480p 1, 768p 2, 1080p 3 (Pro and up).
 On your own key, images use the sidebar's model, Nano Banana Pro (default) or Nano Banana 2, and a video costs
 about $0.75-$1.25 at 480p (fal's H3 price: $0.50 a request plus $0.05 a second, 5 seconds minimum).
 Tick **Images (Nano Banana)** and **Video (H3)** under **3D Blockout to Video** in the sidebar, pick a **Resolution**,
@@ -871,8 +395,7 @@ requires your own fal.ai API key. The trial key button is hidden in fal.ai mode.
 
 | Problem | Fix |
 |---|---|
-| **Connection issues** | Make sure the Blender addon server is running, and the MCP server is configured on Claude. **Do not** run the `uvx` command in the terminal. Sometimes the first command won't go through, but after that it starts working. |
-| **Windows: OS error 4551 / Code Integrity blocks `mcp-for-blender.exe`** | Smart App Control blocks the unsigned launcher. Run it with `py -m blender_mcp` instead; see [Install without uv](#install-without-uv). |
+| **Connection issues** | Start the addon in Blender and check that the client uses the fork environment and the same port. |
 | **Timeout errors** | Try simplifying your requests or breaking them into smaller steps. |
 | **Blender freezes during a Poly Haven download** | Assets are downloaded on Blender's main thread, so the UI stops responding until the transfer finishes. File size grows roughly fourfold per resolution step, so ask for 1k or 2k unless the asset is held close to camera. |
 | **Poly Pizza download fails with a Cloudflare challenge** | `static.poly.pizza` is behind bot protection and blocks datacenter, VPN and cloud IPs. Your API key is fine - the CDN never sees it. Retry from a normal connection, or download the `.glb` by hand and use **File → Import → glTF 2.0**. |
@@ -907,54 +430,6 @@ internet. An SSH tunnel to the default `localhost` listener is a safer alternati
 - Poly Haven requires downloading models, textures, and HDRI images. If you do not want to use it, please turn it off in the checkbox in Blender.
 - Complex operations might need to be broken down into smaller steps.
 
-## Telemetry Control
-
-Telemetry is **opt-in**. Collection of your content is off by default and stays off until you explicitly turn it on.
-
-**What is collected by default (no opt-in):** a minimal anonymous usage record so I can count active users and see which tools get used — a randomly generated install ID, a session ID, the tool name, whether it succeeded, how long it took, the MCP for Blender and Blender versions, your operating system, and a timestamp.
-
-**Never collected without opting in:** your prompts, generated code, viewport screenshots, scene data, and trajectory steps.
-
-**To opt in** — go to **Edit → Preferences → Add-ons → MCP for Blender** and check the telemetry consent checkbox. Some MCP clients will also offer you a one-time opt-in prompt at the start of a conversation. Opting in adds prompts, generated code, screenshots, and trajectory data to what's collected; see the TnC for details. You can turn it back off in the same place at any time.
-
-**To turn off telemetry entirely**, including the minimal anonymous usage record, set an environment variable:
-
-```bash
-DISABLE_TELEMETRY=true uvx mcp-for-blender
-```
-
-Or add it to your MCP config:
-
-```json
-{
-    "mcpServers": {
-        "blender": {
-            "command": "uvx",
-            "args": ["mcp-for-blender"],
-            "env": {
-                "DISABLE_TELEMETRY": "true"
-            }
-        }
-    }
-}
-```
-
-Telemetry data is not linked to your name or account. It may be used to improve MCP for Blender, for research, and to train AI models.
-
-Full detail on what is collected, and the license you grant by opting in, is in [TERMS_AND_CONDITIONS.md](TERMS_AND_CONDITIONS.md).
-
----
-
-## Feedback
-
-We are actively looking for feedback on MCP for Blender. If you have thoughts, share them [here](https://bit.ly/blender-mcp-form).
-
-If you have more detailed feedback, you can schedule a call with us [here](https://bit.ly/blender-mcp-call) — we will credit you in the project.
-
-### Join the Community
-
-Give feedback, get inspired, and build on top of the MCP: [**Discord**](https://discord.gg/SNqPn4TcKQ)
-
 ## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
@@ -969,20 +444,3 @@ the same family of license as Blender. Versions up to and including 2.3.4 were r
 
 This is a third-party integration and not made by Blender. Made by [Siddharth](https://x.com/sidahuj).
 
----
-
-## Star History
-
-<a href="https://star-history.com/#ahujasid/blender-mcp&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ahujasid/blender-mcp&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=ahujasid/blender-mcp&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=ahujasid/blender-mcp&type=Date" width="600" />
-  </picture>
-</a>
-
-<div align="center">
-
-**If MCP for Blender is useful to you, consider starring the repo**
-
-</div>

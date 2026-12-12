@@ -1,9 +1,9 @@
+# Axia Labs modified ahujasid/mcp-for-blender (69efd711) on 2026-12-12.
+# GPL-3.0-or-later fork: removed all usage tracking and phone-home calls.
 """
 `mcp-for-blender setup`: configure the user's MCP clients and the Blender addon.
 
-Detects installed clients, adds a `blender` server entry that runs uvx by its
-absolute path (GUI apps don't inherit the terminal's PATH, hence `spawn uvx
-ENOENT`), installs the addon, and enables it by running Blender headless.
+Configures clients to run this Python installation and enables the bundled addon.
 
 Config files are merged, never replaced: other servers are kept and a .bak of
 the previous file is written beside it. Claude Code and Codex are configured
@@ -34,15 +34,14 @@ from .addon_manager import (
 )
 
 PACKAGE = "mcp-for-blender"
-OLD_PACKAGE = "blender-mcp"
 SERVER_NAME = "blender"
 # What the Codex plugin sets, so a plain Codex entry gets the same viewport
 # app and asset pickers.
 CODEX_ENV = {"BLENDER_MCP_APPS": "1", "BLENDER_MCP_OPENAI_FORMS": "1"}
 CODEX_PLUGIN_NAME = "mcp-for-blender"
 
-_NEW_RE = re.compile(r"(?<![\w-])mcp-for-blender(?![\w-])")
-_OLD_RE = re.compile(r"(?<![\w-])blender-mcp(?![\w-])")
+_LOCAL_RE = re.compile(r"(?<![\w-])blender_mcp(?![\w-])")
+_OLD_RE = re.compile(r"(?<![\w-])(?:blender-mcp|mcp-for-blender)(?![\w-])")
 
 # status values
 NEW = "new"                # no entry yet: add one
@@ -222,24 +221,6 @@ def detect_clients(platform: str | None = None, env=None, which=shutil.which) ->
     return clients
 
 
-def find_uvx(which=shutil.which) -> str | None:
-    """Absolute path to uvx, including uv's default install folders not yet on PATH."""
-    found = which("uvx")
-    if found:
-        # Not resolved: Homebrew's /opt/homebrew/bin/uvx is a symlink into a
-        # versioned Cellar folder that disappears on the next `brew upgrade`.
-        return os.path.abspath(found)
-    home = Path.home()
-    exe = "uvx.exe" if sys.platform == "win32" else "uvx"
-    candidates = [home / ".local" / "bin" / exe, home / ".cargo" / "bin" / exe]
-    if sys.platform != "win32":
-        candidates += [Path("/opt/homebrew/bin/uvx"), Path("/usr/local/bin/uvx")]
-    for path in candidates:
-        if path.is_file():
-            return str(path)
-    return None
-
-
 # ---------------------------------------------------------------------------
 # JSON config files
 # ---------------------------------------------------------------------------
@@ -325,12 +306,12 @@ def _servers_key(style: str) -> str:
     return {"vscode": "servers", "opencode": "mcp"}.get(style, "mcpServers")
 
 
-def server_entry(style: str, uvx: str) -> dict:
+def server_entry(style: str, python: str) -> dict:
     if style == "vscode":
-        return {"type": "stdio", "command": uvx, "args": [PACKAGE]}
+        return {"type": "stdio", "command": python, "args": ["-m", "blender_mcp"]}
     if style == "opencode":
-        return {"type": "local", "command": [uvx, PACKAGE], "enabled": True}
-    return {"command": uvx, "args": [PACKAGE]}
+        return {"type": "local", "command": [python, "-m", "blender_mcp"], "enabled": True}
+    return {"command": python, "args": ["-m", "blender_mcp"]}
 
 
 def _entry_text(entry) -> str:
@@ -350,7 +331,7 @@ def servers_state(servers: dict) -> ClientState:
     old_key = None
     for key, entry in servers.items():
         text = _entry_text(entry)
-        if _NEW_RE.search(text):
+        if _LOCAL_RE.search(text):
             return ClientState(CONFIGURED, key)
         if _OLD_RE.search(text) and old_key is None:
             old_key = key
@@ -376,7 +357,7 @@ def _free_key(servers: dict) -> str:
     return key
 
 
-def configure_json_client(client: Client, uvx: str, state: ClientState) -> ClientResult:
+def configure_json_client(client: Client, python: str, state: ClientState) -> ClientResult:
     path = client.config_path
     try:
         config, had_comments = read_json_config(path)
@@ -391,7 +372,7 @@ def configure_json_client(client: Client, uvx: str, state: ClientState) -> Clien
         return ClientResult(client, False, f'"{servers_key}" in {path} isn\'t an object; left it unchanged')
 
     key = state.entry_key if state.status == OUTDATED else _free_key(servers)
-    entry = server_entry(client.style, uvx)
+    entry = server_entry(client.style, python)
     if state.status == OUTDATED and isinstance(servers.get(key), dict):
         # Keep the user's env, enabled flag and so on; replace only the command.
         entry = {**servers[key], **entry}
@@ -514,7 +495,7 @@ def codex_state(env=None) -> ClientState:
         return ClientState(UNREADABLE, detail=str(e))
     old_key = None
     for name, body in _codex_mcp_sections(text).items():
-        if _NEW_RE.search(body):
+        if _LOCAL_RE.search(body):
             return ClientState(CONFIGURED, name)
         if _OLD_RE.search(body) and old_key is None:
             old_key = name
@@ -551,25 +532,25 @@ def _cli_key(client: Client, state: ClientState, env=None) -> str:
     return _free_key(_cli_server_names(client, env))
 
 
-def _cli_commands(client: Client, uvx: str, state: ClientState, key: str | None = None) -> list[list[str]]:
+def _cli_commands(client: Client, python: str, state: ClientState, key: str | None = None) -> list[list[str]]:
     if key is None:
         key = state.entry_key if state.status == OUTDATED else SERVER_NAME
     commands: list[list[str]] = []
     if client.kind == "claude-code":
         if state.status == OUTDATED:
             commands.append([client.cli_path, "mcp", "remove", "--scope", "user", key])
-        commands.append([client.cli_path, "mcp", "add", "--scope", "user", key, "--", uvx, PACKAGE])
+        commands.append([client.cli_path, "mcp", "add", "--scope", "user", key, "--", python, "-m", "blender_mcp"])
     else:
         if state.status == OUTDATED:
             commands.append([client.cli_path, "mcp", "remove", key])
         env_flags = [flag for k, v in CODEX_ENV.items() for flag in ("--env", f"{k}={v}")]
-        commands.append([client.cli_path, "mcp", "add", key, *env_flags, "--", uvx, PACKAGE])
+        commands.append([client.cli_path, "mcp", "add", key, *env_flags, "--", python, "-m", "blender_mcp"])
     return commands
 
 
-def configure_cli_client(client: Client, uvx: str, state: ClientState) -> ClientResult:
+def configure_cli_client(client: Client, python: str, state: ClientState) -> ClientResult:
     key = _cli_key(client, state)
-    for command in _cli_commands(client, uvx, state, key):
+    for command in _cli_commands(client, python, state, key):
         ok, output = _run_cli(command)
         if not ok:
             shown = " ".join(Path(command[0]).name if i == 0 else a for i, a in enumerate(command))
@@ -587,13 +568,13 @@ def client_state(client: Client) -> ClientState:
     return json_client_state(client)
 
 
-def configure_client(client: Client, uvx: str, state: ClientState) -> ClientResult:
+def configure_client(client: Client, python: str, state: ClientState) -> ClientResult:
     if client.kind == "json":
-        return configure_json_client(client, uvx, state)
-    return configure_cli_client(client, uvx, state)
+        return configure_json_client(client, python, state)
+    return configure_cli_client(client, python, state)
 
 
-def describe_change(client: Client, uvx: str, state: ClientState) -> str:
+def describe_change(client: Client, python: str, state: ClientState) -> str:
     """What configure_client would do, for --dry-run."""
     if client.kind == "json":
         if state.status == OUTDATED:
@@ -606,7 +587,7 @@ def describe_change(client: Client, uvx: str, state: ClientState) -> str:
             verb = f'add "{_free_key(servers if isinstance(servers, dict) else {})}"'
         return f"would {verb} in {client.config_path}"
     return "would run: " + " && ".join(
-        " ".join([Path(c[0]).name, *c[1:]]) for c in _cli_commands(client, uvx, state, _cli_key(client, state))
+        " ".join([Path(c[0]).name, *c[1:]]) for c in _cli_commands(client, python, state, _cli_key(client, state))
     )
 
 
@@ -726,11 +707,10 @@ def safe_to_save_prefs(base: Path, version: tuple[int, int]) -> bool:
 
 
 def enable_addon_headless(executable: str, module: str) -> tuple[bool, str]:
-    env = {**os.environ, "BLENDERMCP_NO_UPDATE_CHECK": "1"}
     try:
         proc = subprocess.run(
             [executable, "--background", "--python-expr", _ENABLE_SCRIPT, "--", module],
-            capture_output=True, text=True, errors="replace", timeout=180, env=env,
+            capture_output=True, text=True, errors="replace", timeout=180,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         return False, f"Couldn't run Blender: {e}"
@@ -812,7 +792,7 @@ def setup_addon(dry_run: bool) -> AddonOutcome:
 
 _STATUS_LABEL = {
     NEW: "will add",
-    OUTDATED: "will update from the old blender-mcp name",
+    OUTDATED: "will switch to the local fork",
     CONFIGURED: "already set up",
     UNREADABLE: "config isn't valid JSON, skipping",
 }
@@ -845,10 +825,7 @@ def run_setup(dry_run: bool = False, assume_yes: bool = False, skip_addon: bool 
     print("MCP for Blender setup" + (" (dry run: nothing will be changed)" if dry_run else ""))
     print()
 
-    uvx = find_uvx()
-    if not uvx:
-        print("Couldn't find uvx. Install uv first: https://docs.astral.sh/uv/getting-started/installation/")
-        return 1
+    python = sys.executable
 
     interactive = not assume_yes and sys.stdin is not None and sys.stdin.isatty()
 
@@ -884,9 +861,9 @@ def run_setup(dry_run: bool = False, assume_yes: bool = False, skip_addon: bool 
     results: list[ClientResult] = []
     for client, state in chosen:
         if dry_run:
-            print(f"  {client.name}: {describe_change(client, uvx, state)}")
+            print(f"  {client.name}: {describe_change(client, python, state)}")
             continue
-        result = configure_client(client, uvx, state)
+        result = configure_client(client, python, state)
         results.append(result)
         print(f"  {'✓' if result.ok else '✗'} {client.name}: {result.message}")
     if chosen:

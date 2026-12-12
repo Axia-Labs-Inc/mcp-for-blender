@@ -40,8 +40,8 @@ HISTORY = {
 # answering all of them, or upgrading the addon breaks an older server.
 RELEASED_SERVER_COMMANDS = {
     "get_scene_info", "get_object_info", "get_viewport_screenshot", "execute_code", "describe_node_type",
-    "bpy_api_lookup", "get_addon_info", "get_telemetry_consent", "set_telemetry_consent",
-    "list_scene_items", "pick_viewport_object", "get_world_state_snapshot", "drain_human_activity",
+    "bpy_api_lookup", "get_addon_info",
+    "list_scene_items", "pick_viewport_object",
     "get_polyhaven_status", "get_polyhaven_categories", "search_polyhaven_assets",
     "get_polyhaven_asset_preview", "download_polyhaven_asset", "set_texture",
     "get_sketchfab_status", "search_sketchfab_models", "get_sketchfab_model_preview", "download_sketchfab_model",

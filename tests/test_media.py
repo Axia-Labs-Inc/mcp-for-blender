@@ -358,14 +358,15 @@ def test_premium_server_from_before_media_is_reported_not_offered(monkeypatch, t
     monkeypatch.setattr(addon, "premium_active", lambda: True)
     monkeypatch.setattr(addon, "premium_request", premium_request)
     status = addon.premium_media_status()
-    assert not status["image"]["enabled"] and "doesn't offer image generation yet" in status["image"]["message"]
+    assert not status["image"]["enabled"]
     assert not status["video"]["enabled"] and "own fal.ai key" in status["video"]["message"]
 
     server = addon.BlenderMCPServer()
     text = server.create_media_job(media="image", prompt="a fox")
-    assert text["code"] == "NOT_AVAILABLE" and "doesn't offer image generation yet" in text["message"]
+    assert text["code"] == "NOT_AVAILABLE"
     upload = server.create_media_job(media="video", video=_file(tmp_path, "c.mp4", MP4))
-    assert "doesn't offer video generation yet" in upload["error"]
+    assert "video generation" in upload["error"]
+    assert sent[-1] == "/uploads"
 
 
 def test_premium_server_with_media_is_offered(monkeypatch):
@@ -598,7 +599,6 @@ def test_generate_video_renders_the_layout_then_sends_it(monkeypatch, tmp_path):
     })
     server = _tool_env(monkeypatch, send, {"video": {"enabled": True, "mode": "BYOK"}})
     monkeypatch.setattr(server, "_run_script", run_script)
-    monkeypatch.setattr(server, "premium_hint_once", lambda *_a: "")
     reply = asyncio.run(server.generate_video(_Ctx(), prompt="the box is a car", references=["/tmp/look.png"],
                                               frame_start=1, frame_end=120, resolution="768p", wait_seconds=10))
     assert seen["max_seconds"] == 15 and seen["frame_start"] == 1 and seen["frame_end"] == 120
@@ -623,14 +623,18 @@ def test_generate_video_validates_before_reaching_blender():
     assert 'generate_image(job="image:nbp:r1")' in asyncio.run(server.generate_video(_Ctx(), job="image:nbp:r1"))
 
 
-def test_addon_status_lists_media(monkeypatch):
+def test_addon_status_lists_media_without_querying_a_configured_service():
     from blender_mcp import server
+
+    queries = []
 
     class Blender:
         def send_command(self, command, params=None):
             if command == "get_media_status":
+                queries.append(command)
                 return {"image": {"enabled": True}, "video": {"enabled": False}}
             return {"enabled": False}
 
     assert server._integrations(Blender(), [])["media"] == {"image": "on", "video": "off"}
-    assert server._integrations(Blender(), ["video"])["media"] == {"image": "on", "video": "on (Premium)"}
+    assert server._integrations(Blender(), ["video"])["media"] == {"image": "off", "video": "on (Premium)"}
+    assert queries == ["get_media_status"]

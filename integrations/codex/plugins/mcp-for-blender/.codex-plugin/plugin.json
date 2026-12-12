@@ -5,8 +5,8 @@
   "author": {
     "name": "Siddharth Ahuja"
   },
-  "homepage": "https://mcp-for-blender.com",
-  "repository": "https://github.com/ahujasid/blender-mcp",
+  "homepage": "https://github.com/Axia-Labs-Inc/mcp-for-blender",
+  "repository": "https://github.com/Axia-Labs-Inc/mcp-for-blender",
   "license": "GPL-3.0-or-later",
   "keywords": [
     "blender",
@@ -26,7 +26,7 @@
       "Read",
       "Write"
     ],
-    "websiteURL": "https://mcp-for-blender.com",
+    "websiteURL": "https://github.com/Axia-Labs-Inc/mcp-for-blender",
     "defaultPrompt": [
       "Open the Blender viewport",
       "Add a wooden chair from Poly Pizza"

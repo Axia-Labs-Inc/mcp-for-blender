@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 import re
-import types
 from pathlib import Path
 
-import pytest
-
-from blender_mcp import update_cli
 from blender_mcp.addon_manager import (
     addon_release_key,
     get_bundled_addon_path,
     update_installed_addons,
 )
-from blender_mcp.update_cli import REEXEC_ENV, run_update, version_key
 
 BUNDLED = get_bundled_addon_path().read_text(encoding="utf-8")
 BUNDLED_KEY = addon_release_key(BUNDLED)
@@ -83,78 +78,3 @@ def test_dry_run_writes_nothing(tmp_path):
     assert result.action == "updated"
     assert path.read_text(encoding="utf-8") == old
     assert not path.with_suffix(".py.bak").exists()
-
-
-# --- server ------------------------------------------------------------------
-
-def test_version_key():
-    assert version_key("2.1.10") > version_key("2.1.9")
-    assert version_key("2.2.0rc1") == (2, 2, 0)
-    assert version_key("junk") == ()
-
-
-@pytest.fixture
-def quiet(monkeypatch):
-    """No clients, Blender or addon installs on the test machine leak in."""
-    monkeypatch.delenv(REEXEC_ENV, raising=False)
-    monkeypatch.setattr(update_cli, "detect_clients", lambda: [])
-    monkeypatch.setattr(update_cli, "blender_is_running", lambda: False)
-    monkeypatch.setattr(update_cli, "update_installed_addons", lambda dry_run=False: [])
-    monkeypatch.setattr(update_cli, "current_version", lambda: "2.1.0")
-
-
-def test_newer_release_reruns_from_it_through_uvx(quiet, monkeypatch):
-    calls = []
-    monkeypatch.setattr(update_cli, "fetch_latest_version", lambda: ("2.2.0", ""))
-    monkeypatch.setattr(update_cli, "find_uvx", lambda: "/abs/uvx")
-    monkeypatch.setattr(update_cli, "find_uv", lambda uvx: None)
-    monkeypatch.setattr(update_cli.subprocess, "run",
-                        lambda cmd, env=None, **kw: calls.append((cmd, env)) or types.SimpleNamespace(returncode=0))
-    assert run_update() == 0
-    [(cmd, env)] = calls
-    assert cmd == ["/abs/uvx", "--refresh-package", "mcp-for-blender", "mcp-for-blender@2.2.0", "update"]
-    assert env[REEXEC_ENV] == "2.1.0"
-
-
-def test_uv_tool_install_is_upgraded_first(quiet, monkeypatch):
-    calls = []
-    monkeypatch.setattr(update_cli, "fetch_latest_version", lambda: ("2.2.0", ""))
-    monkeypatch.setattr(update_cli, "find_uvx", lambda: "/abs/uvx")
-    monkeypatch.setattr(update_cli, "find_uv", lambda uvx: "/abs/uv")
-    monkeypatch.setattr(update_cli, "uv_tool_installed", lambda uv: True)
-    monkeypatch.setattr(update_cli.subprocess, "run",
-                        lambda cmd, **kw: calls.append(cmd) or types.SimpleNamespace(returncode=0))
-    assert run_update() == 0
-    assert calls[0] == ["/abs/uv", "tool", "upgrade", "mcp-for-blender"]
-    assert calls[1][0] == "/abs/uvx"
-
-
-def test_latest_release_updates_addon_without_rerunning(quiet, monkeypatch, capsys):
-    monkeypatch.setattr(update_cli, "fetch_latest_version", lambda: ("2.1.0", ""))
-    monkeypatch.setattr(update_cli.subprocess, "run", lambda *a, **kw: pytest.fail("should not re-run"))
-    assert run_update() == 0
-    out = capsys.readouterr().out
-    assert "2.1.0, the latest release" in out
-    assert "setup" in out  # addon not installed → points at setup
-
-
-def test_rerun_does_not_check_pypi_again(quiet, monkeypatch, capsys):
-    monkeypatch.setenv(REEXEC_ENV, "2.0.0")
-    monkeypatch.setattr(update_cli, "fetch_latest_version", lambda: pytest.fail("should not loop"))
-    assert run_update() == 0
-    out = capsys.readouterr().out
-    assert "updated 2.0.0 → 2.1.0" in out
-    assert "Restart your MCP clients" in out
-
-
-def test_offline_still_updates_addon(quiet, monkeypatch, capsys):
-    monkeypatch.setattr(update_cli, "fetch_latest_version", lambda: (None, "no network"))
-    assert run_update() == 0
-    assert "couldn't check PyPI" in capsys.readouterr().out
-
-
-def test_without_uvx_points_at_pip(quiet, monkeypatch, capsys):
-    monkeypatch.setattr(update_cli, "fetch_latest_version", lambda: ("2.2.0", ""))
-    monkeypatch.setattr(update_cli, "find_uvx", lambda: None)
-    assert run_update() == 1
-    assert "pip install -U mcp-for-blender" in capsys.readouterr().out
